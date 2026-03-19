@@ -1,0 +1,21 @@
+# --- Build Artifacts ---
+build/
+bin/
+obj/
+*.elf
+*.bin
+*.hex
+*.map
+*.lst
+
+.stm32env
+
+.vscode/c_cpp_properties.json
+.vscode/settings.json
+
+# --- CubeMX Hardware Management ---
+Backup/
+
+# --- Operating System Files ---
+.DS_Store
+Thumbs.db
