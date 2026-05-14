@@ -1,0 +1,19 @@
+# --- Build Outputs ---
+/build/
+
+# --- Dependency and Object files ---
+*.o
+*.d
+*.su
+*.map
+*.lst
+
+# --- STM32-for-VSCode Extension ---
+.stm32env
+# Local VSCode Intellisense settings (machine specific)
+.vscode/c_cpp_properties.json
+.vscode/ipch/
+.vscode/browse.vc.db
+
+# --- CubeMX Metadata ---
+mx.scratch

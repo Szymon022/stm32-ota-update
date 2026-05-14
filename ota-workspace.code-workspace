@@ -1,0 +1,21 @@
+{
+  "folders": [
+    {
+      "name": "Project Root",
+      "path": "."
+    },
+    {
+      "name": "app",
+      "path": "app/app"
+    },
+    {
+      "name": "bootloader",
+      "path": "bootloader/bootloader"
+    },
+    {
+      "name": "shared",
+      "path": "shared"
+    }
+  ],
+  "settings": {}
+}
