@@ -102,6 +102,7 @@ CXX_SOURCES = \
 
 # ASM sources
 ASM_SOURCES =  \
+Src/bootloader.S \
 startup_stm32f446xx.s
 
 

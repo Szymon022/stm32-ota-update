@@ -89,6 +89,7 @@ Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_pwr_ex.c \
 Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_rcc.c \
 Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_rcc_ex.c \
 Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_uart.c \
+Src/bootloader.c \
 Src/main.c \
 Src/stm32f4xx_hal_msp.c \
 Src/stm32f4xx_it.c \
@@ -341,6 +342,22 @@ clean:
 # custom makefile rules
 #######################################
 
+
+
+#######################################
+# pad_bootloader
+#######################################
+pad_bootloader: $(RELEASE_DIRECTORY)/$(TARGET).bin
+	python3 pad_bootloader.py $(RELEASE_DIRECTORY)/$(TARGET).bin
+      
+
+
+#######################################
+# all
+#######################################
+all: pad_bootloader
+	@echo 'Bootloader padding step completed successfully.'
+      
 	
 #######################################
 # dependencies

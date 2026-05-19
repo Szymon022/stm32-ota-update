@@ -101,9 +101,13 @@ suppressMakefileWarning: false
 # Here custom makefile rules can be added to the STM32Make.make file
 # an example of how this can be used is commented out below.
 customMakefileRules:
-# - command: sayhello
-#   rule: echo "hello"
-#   dependsOn: $(BUILD_DIR)/$(TARGET).elf # can be left out    
+  - command: pad_bootloader
+    rule: python3 pad_bootloader.py $(RELEASE_DIRECTORY)/$(TARGET).bin
+    dependsOn: $(RELEASE_DIRECTORY)/$(TARGET).bin
+
+  - command: all
+    rule: "@echo 'Bootloader padding step completed successfully.'"
+    dependsOn: pad_bootloader
 
 # Additional flags which will be used when invoking the make command
 makeFlags:
