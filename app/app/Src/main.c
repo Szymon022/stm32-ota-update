@@ -31,7 +31,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+#define BOOTLOADER_SIZE (0x8000U)
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -57,6 +57,11 @@ static void MX_USART2_UART_Init(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 
+static void setup_vector_table() {
+  // offset vector table address by bootloader size to use app's vector table
+  SCB->VTOR = BOOTLOADER_SIZE;
+}
+
 /* USER CODE END 0 */
 
 /**
@@ -67,6 +72,7 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
+  setup_vector_table();
 
   /* USER CODE END 1 */
 
@@ -95,9 +101,16 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
+  uint32_t prev_time = HAL_GetTick();
   while (1)
   {
     /* USER CODE END WHILE */
+    uint32_t curr_time = HAL_GetTick();
+
+    if(curr_time - prev_time >= 1000) {
+      HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
+      prev_time = curr_time;
+    }
 
     /* USER CODE BEGIN 3 */
   }
