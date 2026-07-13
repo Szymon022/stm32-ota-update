@@ -51,7 +51,6 @@ void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart) {
     Uart *uart = get_uart_instance(huart);
     if(uart == NULL) return;
 
-    uart->is_transferring = false;
     uart_start_transfer(uart);
 }
 
