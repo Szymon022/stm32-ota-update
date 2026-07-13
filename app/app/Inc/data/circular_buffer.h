@@ -12,10 +12,10 @@ typedef struct {
     uint16_t write_idx;
 } CircBuffer;
 
-void circ_buffer_init(CircBuffer *buffer, const uint8_t *backing_buffer, const uint16_t capacity);
+void circ_buffer_init(CircBuffer *buffer, uint8_t *backing_buffer, const uint16_t capacity);
 bool circ_buffer_write(CircBuffer *buffer, const uint8_t value);
 bool circ_buffer_read(CircBuffer *buffer, uint8_t *value);
-bool cric_buffer_can_read(const CircBuffer *buffer);
-bool cric_buffer_can_write(const CircBuffer *buffer);
+bool circ_buffer_can_read(const CircBuffer *buffer);
+bool circ_buffer_can_write(const CircBuffer *buffer);
 
 #endif //CIRCULAR_BUFFER_H

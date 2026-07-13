@@ -22,6 +22,9 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 
+#include "data/circular_buffer.h"
+#include <string.h>
+
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -41,8 +44,13 @@
 
 /* Private variables ---------------------------------------------------------*/
 UART_HandleTypeDef huart2;
+UART_HandleTypeDef huart3;
 
 /* USER CODE BEGIN PV */
+
+UART_HandleTypeDef *lenovo = &huart2;
+UART_HandleTypeDef *esp32 = &huart3;
+
 
 /* USER CODE END PV */
 
@@ -50,6 +58,7 @@ UART_HandleTypeDef huart2;
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_USART2_UART_Init(void);
+static void MX_USART3_UART_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -61,6 +70,45 @@ static void setup_vector_table() {
   // offset vector table address by bootloader size to use app's vector table
   SCB->VTOR = BOOTLOADER_SIZE;
 }
+
+static uint8_t tx_buffer[64];
+static volatile bool tx_started = false;
+static CircBuffer tx_circ_buffer;
+static uint8_t data_read;
+
+static bool uart_start_transfer(UART_HandleTypeDef *huart) {
+
+  bool has_data = circ_buffer_read(&tx_circ_buffer, &data_read);
+  if(has_data) {
+    if(HAL_UART_Transmit_IT(huart, &data_read, 1) != HAL_OK) {
+      tx_started = false;
+      return false;
+    }
+    tx_started = true;
+  }
+
+  return has_data;
+}
+
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
+  if(huart != lenovo) {
+    return;
+  }
+}
+
+void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart) {
+  if (huart != lenovo) {
+    return;
+  }
+
+  bool transfer_ongoing = uart_start_transfer(huart);
+  if(!transfer_ongoing) {
+    tx_started = false;
+  }
+}
+
+
+
 
 /* USER CODE END 0 */
 
@@ -95,27 +143,57 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_USART2_UART_Init();
+  MX_USART3_UART_Init();
   /* USER CODE BEGIN 2 */
+
+  circ_buffer_init(&tx_circ_buffer, tx_buffer, 64);
+
+//   char response[256] = {0};
+
+// // 1. CLEAR MANDATORY GUARD TIME BEFORE +++
+//   HAL_Delay(1000); 
+
+//   char break_passthrough[] = "+++\r\n";
+//   char delay_msg[] = "Delaying for 2 s\r\n";
+//   char close_connection[] = "AT+CIPCLOSE\r\n";
+//   char tcp_connection[] = "AT+CIPSTART=\"TCP\",\"192.168.1.17\",8080\r\n";
+//   char enable_passthrough[] = "AT+CIPMODE=1\r\n";
+//   char enter_passthrough[] = "AT+CIPSEND\r\n";
 
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-  uint32_t prev_time = HAL_GetTick();
+  uint32_t last_tx_timestamp = HAL_GetTick();
   while (1)
   {
-    /* USER CODE END WHILE */
-    uint32_t curr_time = HAL_GetTick();
+    uint32_t current_time = HAL_GetTick();
 
-    if(curr_time - prev_time >= 1000) {
+    if(current_time - last_tx_timestamp > 1000) {
       HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
-      prev_time = curr_time;
+      char message[] = "Hello world!\r\n";
+      
+      for(int i = 0; i < sizeof(message) - 1; i++) {
+        circ_buffer_write(&tx_circ_buffer, (uint8_t)message[i]);
+      }
+
+      __disable_irq();
+      if (!tx_started) {
+        uart_start_transfer(lenovo);
+      }
+      __enable_irq();
+
+      last_tx_timestamp = current_time;
+
     }
+    /* USER CODE END WHILE */
+   }
 
     /* USER CODE BEGIN 3 */
-  }
-  /* USER CODE END 3 */
 }
+  /* USER CODE END 3 */
+
+
 
 /**
   * @brief System Clock Configuration
@@ -194,6 +272,39 @@ static void MX_USART2_UART_Init(void)
   /* USER CODE BEGIN USART2_Init 2 */
 
   /* USER CODE END USART2_Init 2 */
+
+}
+
+/**
+  * @brief USART3 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_USART3_UART_Init(void)
+{
+
+  /* USER CODE BEGIN USART3_Init 0 */
+
+  /* USER CODE END USART3_Init 0 */
+
+  /* USER CODE BEGIN USART3_Init 1 */
+
+  /* USER CODE END USART3_Init 1 */
+  huart3.Instance = USART3;
+  huart3.Init.BaudRate = 115200;
+  huart3.Init.WordLength = UART_WORDLENGTH_8B;
+  huart3.Init.StopBits = UART_STOPBITS_1;
+  huart3.Init.Parity = UART_PARITY_NONE;
+  huart3.Init.Mode = UART_MODE_TX_RX;
+  huart3.Init.HwFlowCtl = UART_HWCONTROL_RTS_CTS;
+  huart3.Init.OverSampling = UART_OVERSAMPLING_16;
+  if (HAL_UART_Init(&huart3) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN USART3_Init 2 */
+
+  /* USER CODE END USART3_Init 2 */
 
 }
 
