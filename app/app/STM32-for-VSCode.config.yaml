@@ -80,6 +80,7 @@ includeDirectories:
   - Src/**
   - Core/Src/**
   - Core/Lib/**
+  - Drivers/uart/Inc/**
 
 
 # Files that should be included in the compilation.
@@ -91,6 +92,7 @@ sourceFiles:
   - Src/**
   - Core/Src/**
   - Core/Lib/**
+  - Drivers/uart/Src/**
 
 
 # When no makefile is present it will show a warning pop-up.

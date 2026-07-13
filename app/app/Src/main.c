@@ -22,7 +22,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 
-#include "data/circular_buffer.h"
+#include "uart.h"
 #include <string.h>
 
 /* USER CODE END Includes */
@@ -72,43 +72,7 @@ static void setup_vector_table() {
 }
 
 static uint8_t tx_buffer[64];
-static volatile bool tx_started = false;
-static CircBuffer tx_circ_buffer;
-static uint8_t data_read;
-
-static bool uart_start_transfer(UART_HandleTypeDef *huart) {
-
-  bool has_data = circ_buffer_read(&tx_circ_buffer, &data_read);
-  if(has_data) {
-    if(HAL_UART_Transmit_IT(huart, &data_read, 1) != HAL_OK) {
-      tx_started = false;
-      return false;
-    }
-    tx_started = true;
-  }
-
-  return has_data;
-}
-
-void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
-  if(huart != lenovo) {
-    return;
-  }
-}
-
-void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart) {
-  if (huart != lenovo) {
-    return;
-  }
-
-  bool transfer_ongoing = uart_start_transfer(huart);
-  if(!transfer_ongoing) {
-    tx_started = false;
-  }
-}
-
-
-
+static Uart uart;
 
 /* USER CODE END 0 */
 
@@ -146,8 +110,6 @@ int main(void)
   MX_USART3_UART_Init();
   /* USER CODE BEGIN 2 */
 
-  circ_buffer_init(&tx_circ_buffer, tx_buffer, 64);
-
 //   char response[256] = {0};
 
 // // 1. CLEAR MANDATORY GUARD TIME BEFORE +++
@@ -164,6 +126,11 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
+
+  if(!uart_init(&uart, lenovo, tx_buffer, 64)) {
+    Error_Handler();
+  }
+
   uint32_t last_tx_timestamp = HAL_GetTick();
   while (1)
   {
@@ -171,20 +138,9 @@ int main(void)
 
     if(current_time - last_tx_timestamp > 1000) {
       HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
-      char message[] = "Hello world!\r\n";
-      
-      for(int i = 0; i < sizeof(message) - 1; i++) {
-        circ_buffer_write(&tx_circ_buffer, (uint8_t)message[i]);
-      }
-
-      __disable_irq();
-      if (!tx_started) {
-        uart_start_transfer(lenovo);
-      }
-      __enable_irq();
-
+      uint8_t msg[] = "Hello world!\r\n";
+      uart_write(&uart, msg, sizeof(msg) - 1);
       last_tx_timestamp = current_time;
-
     }
     /* USER CODE END WHILE */
    }
@@ -362,6 +318,8 @@ void Error_Handler(void)
   __disable_irq();
   while (1)
   {
+    HAL_Delay(100);
+    HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
   }
   /* USER CODE END Error_Handler_Debug */
 }

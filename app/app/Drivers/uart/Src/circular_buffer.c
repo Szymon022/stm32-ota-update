@@ -1,13 +1,14 @@
 #include "circular_buffer.h"
 
 
-void circ_buffer_init(CircBuffer *buffer, uint8_t *backing_buffer, const uint16_t capacity) {
-    if(buffer == NULL || backing_buffer == NULL) return;
+bool circ_buffer_init(CircBuffer *buffer, uint8_t *backing_buffer, const uint16_t capacity) {
+    if(buffer == NULL || backing_buffer == NULL) return false;
 
     buffer->backing_buffer = backing_buffer;
     buffer->capacity = capacity;
     buffer->read_idx = 0;
     buffer->write_idx = 0;
+    return true;
 }
 
 bool circ_buffer_can_read(const CircBuffer *buffer) {
