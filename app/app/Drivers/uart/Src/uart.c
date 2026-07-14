@@ -54,7 +54,15 @@ void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart) {
     uart_start_transfer(uart);
 }
 
-bool uart_init(Uart *uart, UART_HandleTypeDef *uart_handle, uint8_t *tx_buffer, uint16_t tx_n) {
+ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
+    Uart *uart = get_uart_instance(huart);
+    if(uart == NULL || !uart->is_rx_enabled) return;
+
+    circ_buffer_write(&uart->rx_buffer, uart->rx_byte);
+    HAL_UART_Receive_IT(uart->uart_handle, &uart->rx_byte, 1);
+ }
+
+bool uart_init(Uart *uart, UART_HandleTypeDef *uart_handle, uint8_t *tx_buffer, uint16_t tx_n, uint8_t *rx_buffer, uint16_t rx_n) {
     if(registered_uarts == MAX_REGISTERED_UARTS) return false;
     if(uart == NULL || uart_handle == NULL || tx_buffer == NULL) return false; 
 
@@ -63,9 +71,18 @@ bool uart_init(Uart *uart, UART_HandleTypeDef *uart_handle, uint8_t *tx_buffer, 
         return false;
     }
 
+    if(rx_buffer != NULL) {
+        CircBuffer circ_rx_buffer;
+        if(!circ_buffer_init(&circ_rx_buffer, rx_buffer, rx_n)) {
+            return false;
+        }
+        uart->rx_buffer = circ_rx_buffer;
+    }
+
     uart->tx_buffer = circ_tx_buffer;
     uart->uart_handle = uart_handle;
     uart->is_transferring = false;
+    uart->is_rx_enabled = false;
 
     register_uart(uart);
 
@@ -96,4 +113,34 @@ uint16_t uart_write(Uart *uart, const uint8_t *data, const uint16_t length) {
         if(!uart_write_byte(uart, data[count])) break;
     }
     return count;
+}
+
+uint16_t uart_read(Uart *uart, uint8_t *data, const uint16_t length) {
+    if(uart == NULL || !uart->is_rx_enabled || data == NULL) {
+        return 0;
+    }
+    __disable_irq();
+
+    uint16_t bytes_read = 0;
+    for(uint16_t i = 0; i < length; i++, bytes_read++) {
+        if(!circ_buffer_read(&uart->rx_buffer, &data[i])) break;
+    }
+    __enable_irq();
+    return bytes_read;
+}
+
+bool uart_rx_start(Uart *uart) {
+    if(uart->is_rx_enabled) return true;
+
+    uart->is_rx_enabled = HAL_UART_Receive_IT(uart->uart_handle, &uart->rx_byte, 1) == HAL_OK;
+    return uart->is_rx_enabled;
+}
+
+bool uart_rx_end(Uart *uart) {
+    if(!uart->is_rx_enabled) return true;
+
+    if(HAL_UART_AbortReceive_IT(uart->uart_handle) == HAL_OK) {
+        uart->is_rx_enabled = false;
+    }
+    return !uart->is_rx_enabled;
 }
