@@ -132,16 +132,32 @@ int main(void)
   }
 
   uint32_t last_tx_timestamp = HAL_GetTick();
+  uint8_t msg[] = "Hello world!\r\n";
+  uint16_t msg_size = sizeof(msg) - 1;
+  uint16_t to_send = msg_size;
+  uint16_t to_send_idx = 0;
+
   while (1)
   {
     uint32_t current_time = HAL_GetTick();
 
     if(current_time - last_tx_timestamp > 1000) {
       HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
-      uint8_t msg[] = "Hello world!\r\n";
-      uart_write(&uart, msg, sizeof(msg) - 1);
       last_tx_timestamp = current_time;
     }
+    uint16_t send = uart_write(&uart, &msg[to_send_idx], to_send);
+
+    if(send < to_send) {
+      to_send -= send;
+      to_send_idx += send;
+    } else {
+      to_send = msg_size;
+      to_send_idx = 0;
+    }
+
+    // if(send < sizeof(msg) - 1) {
+    //   to_send = 
+    // }
     /* USER CODE END WHILE */
    }
 

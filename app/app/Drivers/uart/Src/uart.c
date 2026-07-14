@@ -90,9 +90,10 @@ bool uart_write_byte(Uart *uart, const uint8_t data) {
     return true;
 }
 
-bool uart_write(Uart *uart, const uint8_t *data, const uint16_t length) {
-    for(uint16_t i = 0; i < length; i++) {
-        if(!uart_write_byte(uart, data[i])) return false;
+uint16_t uart_write(Uart *uart, const uint8_t *data, const uint16_t length) {
+    uint16_t count = 0;
+    for(count = 0; count < length; count++) {
+        if(!uart_write_byte(uart, data[count])) break;
     }
-    return true;
+    return count;
 }
