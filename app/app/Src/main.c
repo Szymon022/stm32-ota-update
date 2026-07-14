@@ -72,6 +72,7 @@ static void setup_vector_table() {
 }
 
 static uint8_t tx_buffer[64];
+static uint8_t rx_buffer[64];
 static Uart uart;
 
 /* USER CODE END 0 */
@@ -127,7 +128,11 @@ int main(void)
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
 
-  if(!uart_init(&uart, lenovo, tx_buffer, 64)) {
+  if(!uart_init(&uart, lenovo, tx_buffer, 64, rx_buffer, 64)) {
+    Error_Handler();
+  }
+
+  if(!uart_rx_start(&uart)) {
     Error_Handler();
   }
 
@@ -137,6 +142,8 @@ int main(void)
   uint16_t to_send = msg_size;
   uint16_t to_send_idx = 0;
 
+  uint8_t data[32]; 
+
   while (1)
   {
     uint32_t current_time = HAL_GetTick();
@@ -145,15 +152,21 @@ int main(void)
       HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
       last_tx_timestamp = current_time;
     }
-    uint16_t send = uart_write(&uart, &msg[to_send_idx], to_send);
 
-    if(send < to_send) {
-      to_send -= send;
-      to_send_idx += send;
-    } else {
-      to_send = msg_size;
-      to_send_idx = 0;
+    uint16_t read = uart_read(&uart, data, sizeof(data));
+
+    if(read > 0) {
+      uint16_t send = uart_write(&uart, data, read);
     }
+
+    // if(send < to_send) {
+    //   to_send -= send;
+    //   to_send_idx += send;
+    // } else {
+    //   to_send = msg_size;
+    //   to_send_idx = 0;
+    // }
+
 
     // if(send < sizeof(msg) - 1) {
     //   to_send = 
