@@ -8,7 +8,8 @@
         "Drivers/STM32F4xx_HAL_Driver/Inc",
         "Drivers/STM32F4xx_HAL_Driver/Inc/Legacy",
         "Drivers/uart/Inc",
-        "Inc"
+        "Inc",
+        "tests/unity"
       ],
       "defines": [
         "STM32F446xx",

@@ -81,6 +81,7 @@ includeDirectories:
   - Core/Src/**
   - Core/Lib/**
   - Drivers/uart/Inc/**
+  - tests/unity/**
 
 
 # Files that should be included in the compilation.

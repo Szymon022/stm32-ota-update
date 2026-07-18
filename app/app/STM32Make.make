@@ -195,7 +195,8 @@ C_INCLUDES =  \
 -IDrivers/STM32F4xx_HAL_Driver/Inc \
 -IDrivers/STM32F4xx_HAL_Driver/Inc/Legacy \
 -IDrivers/uart/Inc \
--IInc
+-IInc \
+-Itests/unity
 
 
 
