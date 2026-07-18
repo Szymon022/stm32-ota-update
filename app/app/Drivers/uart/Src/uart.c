@@ -54,13 +54,23 @@ void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart) {
     uart_start_transfer(uart);
 }
 
- void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
     Uart *uart = get_uart_instance(huart);
     if(uart == NULL || !uart->is_rx_enabled) return;
 
     circ_buffer_write(&uart->rx_buffer, uart->rx_byte);
     HAL_UART_Receive_IT(uart->uart_handle, &uart->rx_byte, 1);
- }
+}
+
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
+    Uart *uart = get_uart_instance(huart);
+    if(uart == NULL || !uart->is_rx_enabled) return;
+
+    // if ORE error resume receiving bytes
+    if(huart->ErrorCode & HAL_UART_ERROR_ORE) {
+        HAL_UART_Receive_IT(uart->uart_handle, &uart->rx_byte, 1);
+    }
+}
 
 bool uart_init(Uart *uart, UART_HandleTypeDef *uart_handle, uint8_t *tx_buffer, uint16_t tx_n, uint8_t *rx_buffer, uint16_t rx_n) {
     if(registered_uarts == MAX_REGISTERED_UARTS) return false;
