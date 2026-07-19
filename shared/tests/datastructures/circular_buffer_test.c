@@ -98,6 +98,27 @@ void read_correctly_reads_buffer_content(void) {
 
 }
 
+void wraps_around_after_last_index(void) {
+    uint8_t data;
+
+    circ_buffer_write(&sut, '0');
+    circ_buffer_write(&sut, '1');
+    circ_buffer_write(&sut, '2');
+    TEST_ASSERT(sut.write_idx == 3);
+    TEST_ASSERT(sut.read_idx == 0);
+
+    circ_buffer_read(&sut, &data);
+    circ_buffer_read(&sut, &data);
+    circ_buffer_read(&sut, &data);
+    TEST_ASSERT(sut.read_idx == 3);
+
+    circ_buffer_write(&sut, '3');
+    TEST_ASSERT(sut.write_idx == 0);
+
+    circ_buffer_read(&sut, &data);
+    TEST_ASSERT(sut.read_idx == 0);
+}
+
 int main() {
     UNITY_BEGIN();
 
@@ -115,6 +136,8 @@ int main() {
     RUN_TEST(read_returns_false_if_buffer_null);
     RUN_TEST(read_returns_false_output_null_ptr);
     RUN_TEST(read_correctly_reads_buffer_content);
+
+    RUN_TEST(wraps_around_after_last_index);
 
     return UNITY_END();
 }
