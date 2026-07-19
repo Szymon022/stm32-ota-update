@@ -3,13 +3,14 @@
     {
       "name": "STM32",
       "includePath": [
+        "../../libs/unity",
+        "../../shared/datastructures/Inc",
+        "../../shared/uart/Inc",
         "Drivers/CMSIS/Device/ST/STM32F4xx/Include",
         "Drivers/CMSIS/Include",
         "Drivers/STM32F4xx_HAL_Driver/Inc",
         "Drivers/STM32F4xx_HAL_Driver/Inc/Legacy",
-        "Drivers/uart/Inc",
-        "Inc",
-        "tests/unity"
+        "Inc"
       ],
       "defines": [
         "STM32F446xx",

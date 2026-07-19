@@ -35,6 +35,9 @@ asDefinitionsFile:
 # Compiler flags
 cFlags: 
   - -Wall
+  - -Werror
+  - -Wshadow
+  - -Wpedantic
   - -fdata-sections
   - -ffunction-sections
 
@@ -69,6 +72,7 @@ excludes:
   - "**/Example/**"
   - "**/example/**"
   - "**_template.*"
+  - "../../shared/tests/**"
 
 
 # Include directories (directories containing .h or .hpp files)
@@ -80,8 +84,8 @@ includeDirectories:
   - Src/**
   - Core/Src/**
   - Core/Lib/**
-  - Drivers/uart/Inc/**
-  - tests/unity/**
+  - ../../libs/unity/*
+  - ../../shared/**
 
 
 # Files that should be included in the compilation.
@@ -93,7 +97,7 @@ sourceFiles:
   - Src/**
   - Core/Src/**
   - Core/Lib/**
-  - Drivers/uart/Src/**
+  - ../../shared/**
 
 
 # When no makefile is present it will show a warning pop-up.

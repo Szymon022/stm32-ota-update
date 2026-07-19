@@ -137,10 +137,6 @@ int main(void)
   }
 
   uint32_t last_tx_timestamp = HAL_GetTick();
-  uint8_t msg[] = "Hello world!\r\n";
-  uint16_t msg_size = sizeof(msg) - 1;
-  uint16_t to_send = msg_size;
-  uint16_t to_send_idx = 0;
 
   uint8_t data[32]; 
 
@@ -156,7 +152,7 @@ int main(void)
     uint16_t read = uart_read(&uart, data, sizeof(data));
 
     if(read > 0) {
-      uint16_t send = uart_write(&uart, data, read);
+      uart_write(&uart, data, read);
     }
 
     // if(send < to_send) {

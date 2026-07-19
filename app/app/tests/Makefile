@@ -1,27 +1,39 @@
 CC = gcc
-
 C_FLAGS = -Wall -Wextra
 
-C_SOURCES = ../Drivers/uart/Src/circular_buffer.c
-C_INCLUDES = -I../Drivers/uart/Inc
+ROOT_DIR = ../../..
+SHARED_DIR = $(ROOT_DIR)/shared
+TESTS_DIR = .
 
-TEST_SOURCES = ./unity/unity.c \
-				./Drivers/uart/circular_buffer_test.c 
+# test framework sources
+TEST_FRAMEWORK_DIR = $(ROOT_DIR)/libs/unity
+TEST_FRAMEWORK_SOURCES = $(TEST_FRAMEWORK_DIR)/unity.c
+TEST_FRAMEWORK_INCLUDES = $(TEST_FRAMEWORK_DIR)
+TEST_FRAMEWORK_FLAGS = -Iunity
 
-TEST_INCLUDES = -Iunity
+# unit test sources
+TEST_SOURCES =
 
-BUILD_DIR = ../build/tests
+# shared module sources
+SHARED_SOURCES = $(SHARED_DIR)/datastructures/Src/circular_buffer.c
+SHARED_INCLUDES = $(SHARED_DIR)/datastructures/Inc
 
-TARGET = unit_tests
+BUILD_DIR = $(SHARED_DIR)/build/tests
+TARGET = $(BUILD_DIR)/shared_unit_tests
 
-all: clean $(BUILD_DIR)/$(TARGET) run
+# combine all souces and includes
+SOURCES = $(TEST_FRAMEWORK_SOURCES) $(TEST_SOURCES) $(SHARED_SOURCES)
+INCLUDES = $(TEST_FRAMEWORK_INCLUDES) $(SHARED_INCLUDES)
+INCLUDES_FLAGS = $(addprefix -I, $(INCLUDES)) $(TEST_FRAMEWORK_FLAGS)
 
-$(BUILD_DIR)/$(TARGET): $(TEST_SOURCES) $(C_SOURCES)
+all: clean $(TARGET) run
+
+$(TARGET): $(SOURCES) $(INCLUDES) 
 	mkdir -p $(BUILD_DIR)
-	$(CC) $(C_FLAGS) $(C_INCLUDES) $(TEST_INCLUDES) $(C_SOURCES) $(TEST_SOURCES) -o $(BUILD_DIR)/$(TARGET)
+	$(CC) $(C_FLAGS) $(INCLUDES_FLAGS) $(SOURCES) -o $(TARGET)
 
 run:
-	./$(BUILD_DIR)/$(TARGET)
+	./$(TARGET)
 
 clean:
 	rm -rf $(BUILD_DIR)
