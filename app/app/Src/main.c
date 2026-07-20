@@ -22,6 +22,9 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 
+#include "uart.h"
+#include <string.h>
+
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -41,8 +44,13 @@
 
 /* Private variables ---------------------------------------------------------*/
 UART_HandleTypeDef huart2;
+UART_HandleTypeDef huart3;
 
 /* USER CODE BEGIN PV */
+
+UART_HandleTypeDef *lenovo = &huart2;
+UART_HandleTypeDef *esp32 = &huart3;
+
 
 /* USER CODE END PV */
 
@@ -50,6 +58,7 @@ UART_HandleTypeDef huart2;
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_USART2_UART_Init(void);
+static void MX_USART3_UART_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -61,6 +70,10 @@ static void setup_vector_table() {
   // offset vector table address by bootloader size to use app's vector table
   SCB->VTOR = BOOTLOADER_SIZE;
 }
+
+static uint8_t tx_buffer[64];
+static uint8_t rx_buffer[64];
+static Uart uart;
 
 /* USER CODE END 0 */
 
@@ -95,27 +108,73 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_USART2_UART_Init();
+  MX_USART3_UART_Init();
   /* USER CODE BEGIN 2 */
+
+//   char response[256] = {0};
+
+// // 1. CLEAR MANDATORY GUARD TIME BEFORE +++
+//   HAL_Delay(1000); 
+
+//   char break_passthrough[] = "+++\r\n";
+//   char delay_msg[] = "Delaying for 2 s\r\n";
+//   char close_connection[] = "AT+CIPCLOSE\r\n";
+//   char tcp_connection[] = "AT+CIPSTART=\"TCP\",\"192.168.1.17\",8080\r\n";
+//   char enable_passthrough[] = "AT+CIPMODE=1\r\n";
+//   char enter_passthrough[] = "AT+CIPSEND\r\n";
 
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-  uint32_t prev_time = HAL_GetTick();
+
+  if(!uart_init(&uart, lenovo, tx_buffer, 64, rx_buffer, 64)) {
+    Error_Handler();
+  }
+
+  if(!uart_rx_start(&uart)) {
+    Error_Handler();
+  }
+
+  uint32_t last_tx_timestamp = HAL_GetTick();
+
+  uint8_t data[32]; 
+
   while (1)
   {
-    /* USER CODE END WHILE */
-    uint32_t curr_time = HAL_GetTick();
+    uint32_t current_time = HAL_GetTick();
 
-    if(curr_time - prev_time >= 1000) {
+    if(current_time - last_tx_timestamp > 1000) {
       HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
-      prev_time = curr_time;
+      last_tx_timestamp = current_time;
     }
 
+    uint16_t read = uart_read(&uart, data, sizeof(data));
+
+    if(read > 0) {
+      uart_write(&uart, data, read);
+    }
+
+    // if(send < to_send) {
+    //   to_send -= send;
+    //   to_send_idx += send;
+    // } else {
+    //   to_send = msg_size;
+    //   to_send_idx = 0;
+    // }
+
+
+    // if(send < sizeof(msg) - 1) {
+    //   to_send = 
+    // }
+    /* USER CODE END WHILE */
+   }
+
     /* USER CODE BEGIN 3 */
-  }
-  /* USER CODE END 3 */
 }
+  /* USER CODE END 3 */
+
+
 
 /**
   * @brief System Clock Configuration
@@ -198,6 +257,39 @@ static void MX_USART2_UART_Init(void)
 }
 
 /**
+  * @brief USART3 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_USART3_UART_Init(void)
+{
+
+  /* USER CODE BEGIN USART3_Init 0 */
+
+  /* USER CODE END USART3_Init 0 */
+
+  /* USER CODE BEGIN USART3_Init 1 */
+
+  /* USER CODE END USART3_Init 1 */
+  huart3.Instance = USART3;
+  huart3.Init.BaudRate = 115200;
+  huart3.Init.WordLength = UART_WORDLENGTH_8B;
+  huart3.Init.StopBits = UART_STOPBITS_1;
+  huart3.Init.Parity = UART_PARITY_NONE;
+  huart3.Init.Mode = UART_MODE_TX_RX;
+  huart3.Init.HwFlowCtl = UART_HWCONTROL_RTS_CTS;
+  huart3.Init.OverSampling = UART_OVERSAMPLING_16;
+  if (HAL_UART_Init(&huart3) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN USART3_Init 2 */
+
+  /* USER CODE END USART3_Init 2 */
+
+}
+
+/**
   * @brief GPIO Initialization Function
   * @param None
   * @retval None
@@ -251,6 +343,8 @@ void Error_Handler(void)
   __disable_irq();
   while (1)
   {
+    HAL_Delay(100);
+    HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
   }
   /* USER CODE END Error_Handler_Debug */
 }
