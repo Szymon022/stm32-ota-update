@@ -86,6 +86,7 @@ includeDirectories:
   - Core/Lib/**
   - ../../libs/unity/*
   - ../../shared/**
+  - Drivers/esp32/Inc
 
 
 # Files that should be included in the compilation.
