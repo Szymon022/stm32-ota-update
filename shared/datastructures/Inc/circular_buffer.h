@@ -17,5 +17,6 @@ bool circ_buffer_write(CircBuffer *buffer, const uint8_t value);
 bool circ_buffer_read(CircBuffer *buffer, uint8_t *value);
 bool circ_buffer_can_read(const CircBuffer *buffer);
 bool circ_buffer_can_write(const CircBuffer *buffer);
+void circ_buffer_flush(CircBuffer *buffer);
 
 #endif //CIRCULAR_BUFFER_H

@@ -40,3 +40,10 @@ bool circ_buffer_read(CircBuffer *buffer, uint8_t *value) {
     buffer->read_idx = (buffer->read_idx + 1) % buffer->capacity;
     return true;
 }
+
+void circ_buffer_flush(CircBuffer *buffer) {
+    if(buffer == NULL) return;
+
+    buffer->write_idx = 0;
+    buffer->read_idx = 0;
+}

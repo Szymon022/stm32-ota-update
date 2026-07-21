@@ -99,6 +99,15 @@ bool uart_init(Uart *uart, UART_HandleTypeDef *uart_handle, uint8_t *tx_buffer, 
     return true;
 }
 
+void uart_flush(Uart *uart) {
+    if(uart == NULL) return;
+
+    __disable_irq();
+    circ_buffer_flush(&uart->rx_buffer);
+    __enable_irq();
+}
+
+
 bool uart_write_byte(Uart *uart, const uint8_t data) {
     __disable_irq();
 
