@@ -11,7 +11,7 @@ typedef enum {
 } Esp32CommandStatus;
 
 Esp32CommandStatus esp32_command_send_blocking(const Esp32 *esp32, const uint8_t *command, const uint8_t n);
-bool esp32_command_receive(Esp32 *esp32);
+uint16_t esp32_receive_response_blocking(Esp32 *esp32, uint8_t *response, const uint16_t n);
 
 
 #endif // ESP32_COMMANDS_H

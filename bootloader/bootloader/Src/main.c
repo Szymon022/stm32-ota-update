@@ -22,6 +22,9 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "bootloader.h"
+#include "esp32_commands.h"
+#include "esp32.h"
+#include <stdio.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -41,8 +44,12 @@
 
 /* Private variables ---------------------------------------------------------*/
 UART_HandleTypeDef huart2;
+UART_HandleTypeDef huart3;
 
 /* USER CODE BEGIN PV */
+
+UART_HandleTypeDef *lenovo_uart_handle = &huart2;
+UART_HandleTypeDef *esp32_uart_handle = &huart3;
 
 /* USER CODE END PV */
 
@@ -50,6 +57,7 @@ UART_HandleTypeDef huart2;
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_USART2_UART_Init(void);
+static void MX_USART3_UART_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -73,22 +81,23 @@ int main(void)
   /* MCU Configuration--------------------------------------------------------*/
 
   /* Reset of all peripherals, Initializes the Flash interface and the Systick. */
-  // HAL_Init();
+  HAL_Init();
 
   /* USER CODE BEGIN Init */
 
   /* USER CODE END Init */
 
   /* Configure the system clock */
-  // SystemClock_Config();
+  SystemClock_Config();
 
   /* USER CODE BEGIN SysInit */
 
   /* USER CODE END SysInit */
 
   /* Initialize all configured peripherals */
-  // MX_GPIO_Init();
-  // MX_USART2_UART_Init();
+  MX_GPIO_Init();
+  MX_USART2_UART_Init();
+  MX_USART3_UART_Init();
   /* USER CODE BEGIN 2 */
 
   /* USER CODE END 2 */
@@ -96,10 +105,72 @@ int main(void)
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
 
-  bootloader();
+  Uart esp32_uart, lenovo_uart;
 
+  uint8_t lenovo_tx_buffer[64];
+  uint8_t esp32_tx_buffer[64];
+  // +1 becase implementation uses circular buffer which has real capacity of 1 less than buffer size
+  uint8_t esp32_rx_buffer[256 + 1];
+
+  if(!uart_init(&esp32_uart, esp32_uart_handle, esp32_tx_buffer, sizeof(esp32_tx_buffer), esp32_rx_buffer, sizeof(esp32_rx_buffer))) {
+    Error_Handler();
+  }
+
+  if(!uart_rx_start(&esp32_uart)) {
+    Error_Handler();
+  }
+
+  if(!uart_init(&lenovo_uart, lenovo_uart_handle, lenovo_tx_buffer, sizeof(lenovo_tx_buffer), NULL, 0)) {
+    Error_Handler();
+  }
+
+  Esp32 esp32;
+
+  if(!esp32_init(&esp32, &esp32_uart)) {
+    Error_Handler();
+  }
+
+  UART_WRITE_LITERAL(&lenovo_uart, "HELLO LENOVO!\r\n");
+
+
+  uint8_t command[] = "AT\r\n";
+  Esp32CommandStatus status = esp32_command_send_blocking(&esp32, command, sizeof(command) - 1);
+
+  if(status == ESP32_COMMAND_SEND) {
+    UART_WRITE_LITERAL(&lenovo_uart, "Send esp32 command!\r\n");
+
+    uint8_t response_buffer[256];
+    uint16_t received_bytes = esp32_receive_response_blocking(&esp32, response_buffer, sizeof(response_buffer));
+
+    char debug_msg[64];
+    int len = snprintf(debug_msg, sizeof(debug_msg), "Received exact count: %d bytes\r\n", received_bytes);
+    uart_write(&lenovo_uart, (uint8_t *)debug_msg, len);
+
+    if(received_bytes > 0) {
+      uart_write(&lenovo_uart, response_buffer, received_bytes);
+      UART_WRITE_LITERAL(&lenovo_uart, "\r\n");
+    } else {
+      UART_WRITE_LITERAL(&lenovo_uart, "received_bytes=0\r\n");
+    }
+
+    // uint8_t lenovo_final_msg[256];
+    // snprintf((char *)lenovo_final_msg, sizeof(lenovo_final_msg) - 1, "Received %d bytes from esp32!: %s\r\n", received, response_buffer);
+  } else {
+    UART_WRITE_LITERAL(&lenovo_uart, "send failed\r\n");
+    Error_Handler();
+  }
+
+  // bootloader();
+
+  uint16_t prev_time = HAL_GetTick();
   while (1)
   {
+    uint16_t current_time = HAL_GetTick();
+    if(current_time - prev_time > 1000) {
+      HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
+      UART_WRITE_LITERAL(&lenovo_uart, "Looping...!\r\n");
+      prev_time = current_time;
+    }
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -188,6 +259,39 @@ static void MX_USART2_UART_Init(void)
 }
 
 /**
+  * @brief USART3 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_USART3_UART_Init(void)
+{
+
+  /* USER CODE BEGIN USART3_Init 0 */
+
+  /* USER CODE END USART3_Init 0 */
+
+  /* USER CODE BEGIN USART3_Init 1 */
+
+  /* USER CODE END USART3_Init 1 */
+  huart3.Instance = USART3;
+  huart3.Init.BaudRate = 115200;
+  huart3.Init.WordLength = UART_WORDLENGTH_8B;
+  huart3.Init.StopBits = UART_STOPBITS_1;
+  huart3.Init.Parity = UART_PARITY_NONE;
+  huart3.Init.Mode = UART_MODE_TX_RX;
+  huart3.Init.HwFlowCtl = UART_HWCONTROL_RTS_CTS;
+  huart3.Init.OverSampling = UART_OVERSAMPLING_16;
+  if (HAL_UART_Init(&huart3) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN USART3_Init 2 */
+
+  /* USER CODE END USART3_Init 2 */
+
+}
+
+/**
   * @brief GPIO Initialization Function
   * @param None
   * @retval None
@@ -239,8 +343,16 @@ void Error_Handler(void)
   /* USER CODE BEGIN Error_Handler_Debug */
   /* User can add his own implementation to report the HAL error return state */
   __disable_irq();
+  uint16_t prev_time = HAL_GetTick();
   while (1)
   {
+    uint16_t current_time = HAL_GetTick();
+
+    if(current_time - prev_time > 100) {
+      HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
+      current_time = prev_time;
+    }
+    
   }
   /* USER CODE END Error_Handler_Debug */
 }

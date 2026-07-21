@@ -5,6 +5,8 @@
 #include "circular_buffer.h"
 #include "stm32f4xx_hal.h"
 
+#define UART_WRITE_LITERAL(uart_ptr, str) uart_write(uart_ptr, (uint8_t *)(str), sizeof(str) - 1)
+
 typedef struct {
     UART_HandleTypeDef *uart_handle;
     CircBuffer tx_buffer;

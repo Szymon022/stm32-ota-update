@@ -1,12 +1,12 @@
 #include "esp32.h"
 
-bool esp32_init(Esp32 *esp32, Uart *uart, uint8_t *command_buffer, uint8_t n) {
-    if(esp32 == NULL || uart == NULL || command_buffer == NULL) {
+bool esp32_init(Esp32 *esp32, Uart *uart) {
+    if(esp32 == NULL || uart == NULL) {
         return false;
     }
 
     esp32->uart = uart;
-    esp32->command_buffer = command_buffer;
-    esp32->buffer_size = n;
+    esp32->command_buffer = NULL;
+    esp32->buffer_size = 0;
     return true;
 }
