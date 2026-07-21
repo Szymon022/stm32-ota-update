@@ -38,6 +38,8 @@ Esp32CommandStatus esp32_command_send_blocking(const Esp32 *esp32, const uint8_t
 uint16_t esp32_receive_response_blocking(Esp32 *esp32, uint8_t *response, const uint16_t n) {
     if(esp32 == NULL || response == NULL) return 0;
 
+    uart_flush(esp32->uart);
+
     uint16_t read_bytes = 0;
     uint16_t read_size = n;
 

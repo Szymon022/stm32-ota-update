@@ -134,41 +134,28 @@ int main(void)
 
 
   uint8_t command[] = "AT\r\n";
-  Esp32CommandStatus status = esp32_command_send_blocking(&esp32, command, sizeof(command) - 1);
-
-  if(status == ESP32_COMMAND_SEND) {
-    UART_WRITE_LITERAL(&lenovo_uart, "Send esp32 command!\r\n");
-
-    uint8_t response_buffer[256];
-    uint16_t received_bytes = esp32_receive_response_blocking(&esp32, response_buffer, sizeof(response_buffer));
-
-    char debug_msg[64];
-    int len = snprintf(debug_msg, sizeof(debug_msg), "Received exact count: %d bytes\r\n", received_bytes);
-    uart_write(&lenovo_uart, (uint8_t *)debug_msg, len);
-
-    if(received_bytes > 0) {
-      uart_write(&lenovo_uart, response_buffer, received_bytes);
-      UART_WRITE_LITERAL(&lenovo_uart, "\r\n");
-    } else {
-      UART_WRITE_LITERAL(&lenovo_uart, "received_bytes=0\r\n");
-    }
-
-    // uint8_t lenovo_final_msg[256];
-    // snprintf((char *)lenovo_final_msg, sizeof(lenovo_final_msg) - 1, "Received %d bytes from esp32!: %s\r\n", received, response_buffer);
-  } else {
-    UART_WRITE_LITERAL(&lenovo_uart, "send failed\r\n");
-    Error_Handler();
-  }
-
   // bootloader();
 
   uint16_t prev_time = HAL_GetTick();
+  uint8_t debug[256];
   while (1)
   {
     uint16_t current_time = HAL_GetTick();
     if(current_time - prev_time > 1000) {
-      HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
-      UART_WRITE_LITERAL(&lenovo_uart, "Looping...!\r\n");
+
+      Esp32CommandStatus status = esp32_command_send_blocking(&esp32, command, sizeof(command) - 1);
+      if(status != ESP32_COMMAND_SEND) {
+        snprintf((char *)debug, sizeof(debug) - 1, "Failed to send. Status=%d", status);
+        uart_write(&lenovo_uart, (uint8_t *)debug, sizeof(debug));
+      } else {
+
+        uint8_t response[128];
+        uint16_t received = esp32_receive_response_blocking(&esp32, response, sizeof(response) - 1);
+
+        snprintf((char *)debug, sizeof(debug) - 1, "[%d]: %s", received, response);
+        uart_write(&lenovo_uart, debug, strlen((char *)debug));
+      }
+
       prev_time = current_time;
     }
     /* USER CODE END WHILE */
