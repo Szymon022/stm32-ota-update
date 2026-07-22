@@ -10,10 +10,10 @@ typedef enum {
 } Esp32State;
 
 typedef enum {
-    ESP32_COMMAND_ENQUEUED,
-    ESP32_COMMAND_BUSY,
-    ESP32_COMMAND_ERROR
-} Esp32CommandResult;
+    ESP32_REQUEST_STATUS_ENQUEUED,
+    ESP32_REQUEST_STATUS_BUSY,
+    ESP32_REQUEST_STATUS_ERROR
+} Esp32RequestStatus;
 
 typedef struct {
     Uart *uart;
@@ -21,11 +21,17 @@ typedef struct {
 
     const uint8_t *tx_bytes;
     uint16_t tx_bytes_remaining;
+
+    uint8_t *rx_bytes;
+    uint16_t rx_bytes_read;
+    uint16_t rx_bytes_to_read;
 } Esp32;
 
 bool esp32_init(Esp32 *esp32, Uart *uart);
 
 void esp32_tick(Esp32 *esp32);
-Esp32CommandResult esp32_send_command(Esp32 *esp32, const uint8_t *cmd, const uint16_t length);
+Esp32RequestStatus esp32_send(Esp32 *esp32, const uint8_t *cmd, const uint16_t length);
+Esp32RequestStatus esp32_receive(Esp32 *esp32, uint8_t *response, const uint16_t length);
+bool esp32_is_response_available(const Esp32 *esp32, uint16_t *response_length);
 
 #endif // ESP32_H
