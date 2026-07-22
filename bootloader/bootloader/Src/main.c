@@ -22,13 +22,19 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "bootloader.h"
-#include "esp32_commands.h"
 #include "esp32.h"
 #include <stdio.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
+
+typedef enum {
+  APP_TIMER,
+  APP_ESP32_SENDING_COMMAND,
+  APP_ESP32_RECEIVING_RESPONSE,
+  APP_LENOVO_SENDING_MESSAGE
+} AppState;
 
 /* USER CODE END PTD */
 
@@ -138,26 +144,60 @@ int main(void)
 
   uint16_t prev_time = HAL_GetTick();
   uint8_t debug[256];
+  uint8_t response[64];
+  Esp32RequestStatus send_status, response_status;
+
+
+  AppState app_state = APP_TIMER;
   while (1)
   {
     uint16_t current_time = HAL_GetTick();
-    if(current_time - prev_time > 1000) {
 
-      Esp32CommandStatus status = esp32_command_send_blocking(&esp32, command, sizeof(command) - 1);
-      if(status != ESP32_COMMAND_SEND) {
-        snprintf((char *)debug, sizeof(debug) - 1, "Failed to send. Status=%d", status);
-        uart_write(&lenovo_uart, (uint8_t *)debug, sizeof(debug));
-      } else {
+    switch(app_state) {
+    case APP_TIMER:
+      if(current_time - prev_time > 1000) {
+        send_status = esp32_send(&esp32, command, sizeof(command) - 1);
+        if(send_status == ESP32_REQUEST_STATUS_ENQUEUED) {
+          prev_time = current_time;
+          app_state = APP_ESP32_SENDING_COMMAND;
+        } else if(send_status == ESP32_REQUEST_STATUS_ERROR) {
+          UART_WRITE_LITERAL(&lenovo_uart, "Error sending esp32 request\r\n");
+          Error_Handler();
+        }
+      }
+      break;
 
-        uint8_t response[128];
-        uint16_t received = esp32_receive_response_blocking(&esp32, response, sizeof(response) - 1);
-
-        snprintf((char *)debug, sizeof(debug) - 1, "[%d]: %s", received, response);
-        uart_write(&lenovo_uart, debug, strlen((char *)debug));
+    case APP_ESP32_SENDING_COMMAND:
+      response_status = esp32_receive(&esp32, response, sizeof(response));
+      if (response_status == ESP32_REQUEST_STATUS_ENQUEUED) {
+        app_state = APP_ESP32_RECEIVING_RESPONSE;
+      } else if (response_status == ESP32_REQUEST_STATUS_ERROR) {
+        Error_Handler();
       }
 
-      prev_time = current_time;
+      break;
+
+    case APP_ESP32_RECEIVING_RESPONSE:
+      uint16_t response_length;
+      Esp32ResponseStatus status;
+      if(esp32_is_response_available(&esp32, &response_length, &status)) {
+
+        char *status_msg = status == ESP32_RESPONSE_ERROR ? "ERROR"
+                           : status == ESP32_RESPONSE_OK  ? "OK"
+                                                          : "UNAVAILABLE";
+        int debug_length = snprintf((char *)debug, sizeof(debug), "[%s:%d]:%s", status_msg, response_length, response);
+        uart_write(&lenovo_uart, debug, debug_length);
+
+        app_state = APP_TIMER;
+      }
+
+      break;
+    default:
+      UART_WRITE_LITERAL(&lenovo_uart, "Unknown app state\r\n");
+      Error_Handler();
     }
+
+    esp32_tick(&esp32);
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
