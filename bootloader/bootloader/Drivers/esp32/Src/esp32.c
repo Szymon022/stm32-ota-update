@@ -18,7 +18,7 @@ bool esp32_init(Esp32 *esp32, Uart *uart) {
     esp32->rx_bytes_to_read = 0;
     esp32->rx_bytes_read = 0;
 
-    esp32->response_status = ESP32_RESPONSE_UNAVAILABLE;
+    esp32->response_status = ESP32_RESPONSE_PENDING;
     return true;
 }
 
@@ -40,7 +40,7 @@ static Esp32ResponseStatus get_response_status(const uint8_t *data, const uint16
     } else if(strstr(heystack, ERROR_RESPONSE) != NULL) {
         return ESP32_RESPONSE_ERROR;
     } else {
-        return ESP32_RESPONSE_UNAVAILABLE;
+        return ESP32_RESPONSE_PENDING;
     }
 
 }
@@ -90,10 +90,10 @@ void esp32_tick(Esp32 *esp32) {
     }
 }
 
-Esp32RequestStatus esp32_send(Esp32 *esp32, const uint8_t *cmd, const uint16_t length) {
-    if(esp32 == NULL || cmd == NULL || length == 0) return ESP32_REQUEST_STATUS_ERROR;
+Esp32TaskStatus esp32_send(Esp32 *esp32, const uint8_t *cmd, const uint16_t length) {
+    if(esp32 == NULL || cmd == NULL || length == 0) return ESP32_TASK_REJECTED;
 
-    if(esp32->state != ESP32_STATE_IDLE) return ESP32_REQUEST_STATUS_BUSY;
+    if(esp32->state != ESP32_STATE_IDLE) return ESP32_TASK_BUSY;
 
     uart_flush(esp32->uart);
 
@@ -101,23 +101,23 @@ Esp32RequestStatus esp32_send(Esp32 *esp32, const uint8_t *cmd, const uint16_t l
     esp32->tx_bytes_remaining = length;
     esp32->state = ESP32_STATE_TX_ONGOING;
 
-    return ESP32_REQUEST_STATUS_ENQUEUED;
+    return ESP32_TASK_STARTED;
 }
 
 
-Esp32RequestStatus esp32_receive(Esp32 *esp32, uint8_t *response, const uint16_t length) {
-    if(esp32 == NULL || response == NULL || length == 0) return ESP32_REQUEST_STATUS_ERROR;
+Esp32TaskStatus esp32_receive(Esp32 *esp32, uint8_t *response, const uint16_t length) {
+    if(esp32 == NULL || response == NULL || length == 0) return ESP32_TASK_REJECTED;
 
-    if(esp32->state != ESP32_STATE_IDLE) return ESP32_REQUEST_STATUS_BUSY;
+    if(esp32->state != ESP32_STATE_IDLE) return ESP32_TASK_BUSY;
 
     esp32->rx_bytes = response;
     esp32->rx_bytes_head = esp32->rx_bytes;
     esp32->rx_bytes_read = 0;
     esp32->rx_bytes_to_read = length;
-    esp32->response_status = ESP32_RESPONSE_UNAVAILABLE;
+    esp32->response_status = ESP32_RESPONSE_PENDING;
     esp32->state = ESP32_STATE_RX_ONGOING;
 
-    return ESP32_REQUEST_STATUS_ENQUEUED;
+    return ESP32_TASK_STARTED;
 }
 
 bool esp32_is_response_available(const Esp32 *esp32, uint16_t *response_length, Esp32ResponseStatus *status) {

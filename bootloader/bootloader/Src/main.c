@@ -145,7 +145,7 @@ int main(void)
   uint16_t prev_time = HAL_GetTick();
   uint8_t debug[256];
   uint8_t response[64];
-  Esp32RequestStatus send_status, response_status;
+  Esp32TaskStatus send_task_status, receive_task_status;
 
 
   AppState app_state = APP_TIMER;
@@ -156,25 +156,19 @@ int main(void)
     switch(app_state) {
     case APP_TIMER:
       if(current_time - prev_time > 1000) {
-        send_status = esp32_send(&esp32, command, sizeof(command) - 1);
-        if(send_status == ESP32_REQUEST_STATUS_ENQUEUED) {
+        send_task_status = esp32_send(&esp32, command, sizeof(command) - 1);
+        if(send_task_status == ESP32_TASK_STARTED) {
           prev_time = current_time;
           app_state = APP_ESP32_SENDING_COMMAND;
-        } else if(send_status == ESP32_REQUEST_STATUS_ERROR) {
-          UART_WRITE_LITERAL(&lenovo_uart, "Error sending esp32 request\r\n");
-          Error_Handler();
-        }
+        }      
       }
       break;
 
     case APP_ESP32_SENDING_COMMAND:
-      response_status = esp32_receive(&esp32, response, sizeof(response));
-      if (response_status == ESP32_REQUEST_STATUS_ENQUEUED) {
+      receive_task_status = esp32_receive(&esp32, response, sizeof(response));
+      if (receive_task_status == ESP32_TASK_STARTED) {
         app_state = APP_ESP32_RECEIVING_RESPONSE;
-      } else if (response_status == ESP32_REQUEST_STATUS_ERROR) {
-        Error_Handler();
       }
-
       break;
 
     case APP_ESP32_RECEIVING_RESPONSE:
