@@ -113,7 +113,7 @@ int main(void)
 
   Uart esp32_uart, lenovo_uart;
 
-  uint8_t lenovo_tx_buffer[64];
+  uint8_t lenovo_tx_buffer[256];
   uint8_t esp32_tx_buffer[64];
   // +1 becase implementation uses circular buffer which has real capacity of 1 less than buffer size
   uint8_t esp32_rx_buffer[256 + 1];
@@ -139,25 +139,22 @@ int main(void)
   UART_WRITE_LITERAL(&lenovo_uart, "HELLO LENOVO!\r\n");
 
 
-  uint8_t command[] = "AT\r\n";
+  uint8_t command[] = "AT+GMR\r\n";
   // bootloader();
 
-  uint16_t prev_time = HAL_GetTick();
+  uint32_t prev_time = HAL_GetTick();
   uint8_t debug[256];
-  uint8_t response[64];
-  Esp32TaskStatus send_task_status, receive_task_status;
-
+  uint8_t response[256];
 
   AppState app_state = APP_TIMER;
   while (1)
   {
-    uint16_t current_time = HAL_GetTick();
+    uint32_t current_time = HAL_GetTick();
 
     switch(app_state) {
     case APP_TIMER:
       if(current_time - prev_time > 1000) {
-        send_task_status = esp32_send(&esp32, command, sizeof(command) - 1);
-        if(send_task_status == ESP32_TASK_STARTED) {
+        if(esp32_send(&esp32, command, sizeof(command) - 1) == ESP32_TASK_STARTED) {
           prev_time = current_time;
           app_state = APP_ESP32_SENDING_COMMAND;
         }      
@@ -165,27 +162,41 @@ int main(void)
       break;
 
     case APP_ESP32_SENDING_COMMAND:
-      receive_task_status = esp32_receive(&esp32, response, sizeof(response));
-      if (receive_task_status == ESP32_TASK_STARTED) {
-        app_state = APP_ESP32_RECEIVING_RESPONSE;
+      Esp32SendStatus send_status;
+      if(!esp32_is_send_complete(&esp32, &send_status)) {
+        break;
       }
-      break;
-
-    case APP_ESP32_RECEIVING_RESPONSE:
-      uint16_t response_length;
-      Esp32ResponseStatus status;
-      if(esp32_is_response_available(&esp32, &response_length, &status)) {
-
-        char *status_msg = status == ESP32_RESPONSE_ERROR ? "ERROR"
-                           : status == ESP32_RESPONSE_OK  ? "OK"
-                                                          : "UNAVAILABLE";
-        int debug_length = snprintf((char *)debug, sizeof(debug), "[%s:%d]:%s", status_msg, response_length, response);
-        uart_write(&lenovo_uart, debug, debug_length);
-
+      
+      if(send_status == ESP32_SEND_OK) {
+        if(esp32_receive(&esp32, response, sizeof(response)) == ESP32_TASK_STARTED) {
+          app_state = APP_ESP32_RECEIVING_RESPONSE;
+        }
+      } else if(send_status == ESP32_SEND_TIMEOUT) {
+        UART_WRITE_LITERAL(&lenovo_uart, "Esp32 send timed out. Check connection\r\n");
         app_state = APP_TIMER;
       }
 
       break;
+
+    case APP_ESP32_RECEIVING_RESPONSE:
+      uint16_t response_length;
+      Esp32ResponseStatus response_status;
+      
+      if(!esp32_is_response_available(&esp32, &response_length, &response_status)) {
+        break;
+      }
+
+      char *status_msg = response_status == ESP32_RESPONSE_ERROR ? "ERROR"
+                         : response_status == ESP32_RESPONSE_OK  ? "OK"
+                         : response_status == ESP32_RESPONSE_OVERFLOW ? "OVERFLOW"
+                         : response_status == ESP32_RESPONSE_TIMEOUT ? "TIMEOUT"
+                         : "UNKNOWN";
+      int debug_length = snprintf((char *)debug, sizeof(debug), "[%s:%d]:%.*s\r\n", status_msg, response_length, response_length, response);
+      uart_write(&lenovo_uart, debug, debug_length);
+      app_state = APP_TIMER;
+
+      break;
+
     default:
       UART_WRITE_LITERAL(&lenovo_uart, "Unknown app state\r\n");
       Error_Handler();
