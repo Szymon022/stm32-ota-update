@@ -86,7 +86,7 @@ includeDirectories:
   - Core/Lib/**
   - ../../libs/unity/*
   - ../../shared/**
-  - Drivers/esp32/Inc
+  - Drivers/serial_modem/Inc
 
 
 # Files that should be included in the compilation.
@@ -99,7 +99,7 @@ sourceFiles:
   - Core/Src/**
   - Core/Lib/**
   - ../../shared/**
-  - Drivers/esp32/**
+  - Drivers/serial_modem/**
 
 
 # When no makefile is present it will show a warning pop-up.

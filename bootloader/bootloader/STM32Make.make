@@ -76,6 +76,7 @@ endif
 # C sources
 C_SOURCES =  \
 ../../shared/datastructures/Src/circular_buffer.c \
+../../shared/uart/Src/serial_modem.c \
 ../../shared/uart/Src/uart.c \
 Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal.c \
 Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_cortex.c \
@@ -91,8 +92,6 @@ Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_pwr_ex.c \
 Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_rcc.c \
 Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_rcc_ex.c \
 Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_uart.c \
-Drivers/esp32/Src/esp32.c \
-Drivers/esp32/Src/esp32_commands.c \
 Src/bootloader.c \
 Src/main.c \
 Src/stm32f4xx_hal_msp.c \
@@ -199,7 +198,7 @@ C_INCLUDES =  \
 -IDrivers/CMSIS/Include \
 -IDrivers/STM32F4xx_HAL_Driver/Inc \
 -IDrivers/STM32F4xx_HAL_Driver/Inc/Legacy \
--IDrivers/esp32/Inc \
+-IDrivers/serial_modem/Inc \
 -IInc
 
 
