@@ -66,6 +66,26 @@ static void MX_USART2_UART_Init(void);
 static void MX_USART3_UART_Init(void);
 /* USER CODE BEGIN PFP */
 
+static bool parse_response_status(const uint8_t *data, const uint16_t length, SerialModemResponseStatus *response_status) {
+    const char *heystack = (char *)data;
+
+    SerialModemResponseStatus tmp_status;
+
+    if(strstr(heystack, "OK\r\n") != NULL) {
+        tmp_status = SERIAL_MODEM_RESPONSE_OK;
+    } else if(strstr(heystack, "ERROR\r\n") != NULL) {
+        tmp_status = SERIAL_MODEM_RESPONSE_ERROR;
+    } else {
+        tmp_status = SERIAL_MODEM_RESPONSE_PENDING;
+    }
+
+    if(response_status != NULL) {
+      *response_status = tmp_status;
+    }
+
+    return *response_status == SERIAL_MODEM_RESPONSE_OK || *response_status == SERIAL_MODEM_RESPONSE_ERROR;
+}
+
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -168,7 +188,7 @@ int main(void)
       }
       
       if(send_status == SERIAL_MODEM_SEND_OK) {
-        if(serial_modem_receive(&serial_modem, response, sizeof(response)) == SERIAL_MODEM_TASK_STARTED) {
+        if(serial_modem_receive(&serial_modem, response, sizeof(response), parse_response_status) == SERIAL_MODEM_TASK_STARTED) {
           app_state = APP_SERIAL_MODEM_RECEIVING_RESPONSE;
         }
       } else if(send_status == SERIAL_MODEM_SEND_TIMEOUT) {

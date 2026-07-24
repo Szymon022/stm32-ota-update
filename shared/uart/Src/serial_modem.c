@@ -24,28 +24,6 @@ bool serial_modem_init(SerialModem *modem, Uart *uart) {
     return true;
 }
 
-static bool has_status_message(const uint8_t *data, const int16_t length) {
-    const char *heystack = (char *)data;
-
-    if(strstr(heystack, OK_RESPONSE) != NULL || strstr(heystack, ERROR_RESPONSE) != NULL) {
-        return true;
-    }
-
-    return false;
-}
-
-static SerialModemResponseStatus get_response_status(const uint8_t *data, const uint16_t length) {
-    const char *heystack = (char *)data;
-
-    if(strstr(heystack, OK_RESPONSE) != NULL) {
-        return SERIAL_MODEM_RESPONSE_OK;
-    } else if(strstr(heystack, ERROR_RESPONSE) != NULL) {
-        return SERIAL_MODEM_RESPONSE_ERROR;
-    } else {
-        return SERIAL_MODEM_RESPONSE_PENDING;
-    }
-
-}
 
 void serial_modem_tick(SerialModem *modem) {
 
@@ -101,9 +79,14 @@ void serial_modem_tick(SerialModem *modem) {
         modem->rx_bytes_to_read -= received_bytes;
         modem->rx_bytes_read += received_bytes;
 
-        if(has_status_message(modem->rx_bytes_head, modem->rx_bytes_read)) {
+        SerialModemResponseStatus response_status;
+        bool has_response_status = modem->response_status_parser != NULL
+                    && modem->response_status_parser(modem->rx_bytes_head, modem->rx_bytes_read, &response_status);
+
+        if(has_response_status) {
             modem->state = SERIAL_MODEM_STATE_IDLE;
-            modem->response_status = get_response_status(modem->rx_bytes_head, modem->rx_bytes_read);
+            modem->response_status = response_status;
+            modem->response_status_parser = NULL;
             modem->rx_bytes = NULL;
             modem->rx_bytes_head = NULL;
             modem->rx_bytes_to_read = 0;
@@ -140,8 +123,8 @@ SerialModemTaskStatus serial_modem_send(SerialModem *modem, const uint8_t *cmd, 
 }
 
 
-SerialModemTaskStatus serial_modem_receive(SerialModem *modem, uint8_t *response, const uint16_t length) {
-    if(modem == NULL || response == NULL || length == 0) return SERIAL_MODEM_TASK_REJECTED;
+SerialModemTaskStatus serial_modem_receive(SerialModem *modem, uint8_t *response, const uint16_t length, ResponseStatusParser parser) {
+    if(modem == NULL || response == NULL || length == 0 || parser == NULL) return SERIAL_MODEM_TASK_REJECTED;
 
     if(modem->state != SERIAL_MODEM_STATE_IDLE) return SERIAL_MODEM_TASK_BUSY;
 
@@ -151,6 +134,7 @@ SerialModemTaskStatus serial_modem_receive(SerialModem *modem, uint8_t *response
     modem->rx_bytes_read = 0;
     modem->rx_bytes_to_read = length;
     modem->response_status = SERIAL_MODEM_RESPONSE_PENDING;
+    modem->response_status_parser = parser;
     modem->state = SERIAL_MODEM_STATE_RX_ONGOING;
 
     return SERIAL_MODEM_TASK_STARTED;
