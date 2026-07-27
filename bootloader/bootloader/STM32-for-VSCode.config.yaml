@@ -84,6 +84,7 @@ includeDirectories:
   - Src/**
   - Core/Src/**
   - Core/Lib/**
+  - Drivers/esp32/**
   - ../../libs/unity/*
   - ../../shared/**
 

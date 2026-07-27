@@ -198,6 +198,8 @@ C_INCLUDES =  \
 -IDrivers/CMSIS/Include \
 -IDrivers/STM32F4xx_HAL_Driver/Inc \
 -IDrivers/STM32F4xx_HAL_Driver/Inc/Legacy \
+-IDrivers/esp32/Inc \
+-IDrivers/esp32/Src \
 -IInc
 
 
