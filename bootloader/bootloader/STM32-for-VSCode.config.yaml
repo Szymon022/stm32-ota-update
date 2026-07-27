@@ -98,6 +98,7 @@ sourceFiles:
   - Core/Src/**
   - Core/Lib/**
   - ../../shared/**
+  - Drivers/serial_modem/**
 
 
 # When no makefile is present it will show a warning pop-up.
