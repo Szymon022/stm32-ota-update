@@ -86,7 +86,6 @@ includeDirectories:
   - Core/Lib/**
   - ../../libs/unity/*
   - ../../shared/**
-  - Drivers/serial_modem/Inc
 
 
 # Files that should be included in the compilation.

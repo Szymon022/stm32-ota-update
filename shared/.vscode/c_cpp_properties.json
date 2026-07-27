@@ -1,0 +1,18 @@
+{
+  "configurations": [
+    {
+      "name": "STM32",
+      "includePath": [
+        "datastructures/Inc",
+        "uart/Inc",
+        "../libs/unity"
+      ],
+      "defines": [
+        "STM32F446xx",
+        "USE_HAL_DRIVER"
+      ],
+      "compilerPath": "/home/szymon/.config/Code/User/globalStorage/bmd.stm32-for-vscode/@xpack-dev-tools/arm-none-eabi-gcc/15.2.1-1.1.1/.content/bin/arm-none-eabi-gcc"
+    }
+  ],
+  "version": 4
+}
