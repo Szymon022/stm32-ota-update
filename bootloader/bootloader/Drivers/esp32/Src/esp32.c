@@ -30,6 +30,21 @@ bool esp32_init(Esp32 *esp32, SerialModem *modem) {
     return true;
 }
 
+static Esp32Status serial_response_to_esp32_status(SerialModemResponseStatus status) {
+    switch (status) {
+        case SERIAL_MODEM_RESPONSE_TIMEOUT:
+            return ESP32_STATUS_TIMEOUT;
+        case SERIAL_MODEM_RESPONSE_OVERFLOW:
+            return ESP32_STATUS_OVERFLOW;
+        case SERIAL_MODEM_RESPONSE_ERROR:
+            return ESP32_STATUS_ERROR;
+        case SERIAL_MODEM_RESPONSE_OK:
+            return ESP32_STATUS_OK;
+        default:
+            return ESP32_STATUS_UNAVAILABLE;
+    }
+}
+
 void esp32_tick(Esp32 *esp32) {
     if(esp32 == NULL || esp32->modem == NULL) return;
     serial_modem_tick(esp32->modem);
@@ -40,7 +55,7 @@ void esp32_tick(Esp32 *esp32) {
             esp32->state = ESP32_STATE_AT;
             break;
 
-        case ESP32_EXECUTING_AT_COMMAND:
+        case ESP32_SENDING_AT_COMMAND:
             SerialModemSendStatus send_status;
 
             if(!serial_modem_is_send_complete(esp32->modem, &send_status)) {
@@ -50,7 +65,7 @@ void esp32_tick(Esp32 *esp32) {
             if(send_status == SERIAL_MODEM_SEND_TIMEOUT) {
                 esp32->state = ESP32_STATE_AT;
                 break;
-            } else if(send_status == SERIAL_MODEM_SEND_PENDING) {
+            } else if(send_status != SERIAL_MODEM_SEND_OK) {
                 break;
             }
 
@@ -62,15 +77,30 @@ void esp32_tick(Esp32 *esp32) {
             );
 
             if(receive_status == SERIAL_MODEM_TASK_STARTED) {
-                esp32->state = ESP32_AT_RESPONSE_READY;
+                esp32->state = ESP32_RECEIVING_AT_RESPONSE;
             } else if(receive_status == SERIAL_MODEM_TASK_REJECTED) {
                 esp32->state = ESP32_STATE_AT;
             }
             // retry on SERIAL_MODEM_TASK_BUSY
             break;
+        
+        case ESP32_RECEIVING_AT_RESPONSE:
+        {
+            uint16_t response_length;
+            SerialModemResponseStatus status;
+            if(!serial_modem_is_response_available(esp32->modem, &response_length, &status)) {
+                break;
+            }
+
+            esp32->response_length = response_length;
+            esp32->response_status = serial_response_to_esp32_status(status);
+            esp32->state = ESP32_AT_RESPONSE_READY;
+
+            break;
+        }
 
         case ESP32_AT_RESPONSE_READY:
-            // wait for esp32_receive_at_response() call to set the state
+            // wait for clear response
             break;
 
         default: 
@@ -102,10 +132,13 @@ Esp32Status esp32_send_at_command(Esp32 *esp32, uint8_t *command, uint16_t lengt
 
     if(esp32->state != ESP32_STATE_AT) return ESP32_STATUS_INVALID_STATE;
 
+    esp32->response_length = 0;
+    esp32->response_status = ESP32_STATUS_PENDING;
+
     SerialModemTaskStatus send_status = serial_modem_send(esp32->modem, command, length);
 
     if(send_status == SERIAL_MODEM_TASK_STARTED) {
-        esp32->state = ESP32_EXECUTING_AT_COMMAND;
+        esp32->state = ESP32_SENDING_AT_COMMAND;
         return ESP32_STATUS_OK;
     } else if(send_status == SERIAL_MODEM_TASK_BUSY) {
         return ESP32_STATUS_PENDING;
@@ -125,7 +158,7 @@ Esp32Status esp32_receive_at_response(
 
     *length = 0;
 
-    if(esp32->state == ESP32_EXECUTING_AT_COMMAND) {
+    if(esp32->state == ESP32_SENDING_AT_COMMAND || esp32->state == ESP32_RECEIVING_AT_RESPONSE) {
         return ESP32_STATUS_PENDING;
     }
 
@@ -133,25 +166,9 @@ Esp32Status esp32_receive_at_response(
         return ESP32_STATUS_UNAVAILABLE;
     }
 
-    SerialModemResponseStatus response_status;
-    uint16_t response_length;
-
-    if(!serial_modem_is_response_available(esp32->modem, &response_length, &response_status)) {
-        return ESP32_STATUS_PENDING;
-    }
-
-    if(response_status == SERIAL_MODEM_RESPONSE_TIMEOUT) {
-        return ESP32_STATUS_TIMEOUT;
-    }  
-
     *response = esp32->response_buffer;
-    *length = response_length;
-
-    if(response_status == SERIAL_MODEM_RESPONSE_OVERFLOW) {
-        return ESP32_STATUS_OVERFLOW;
-    }
-
-    return (response_status == SERIAL_MODEM_RESPONSE_OK) ? ESP32_STATUS_OK : ESP32_STATUS_ERROR;
+    *length = esp32->response_length;
+    return esp32->response_status;
 }
 
 void esp32_clear_at_response(Esp32 *esp32) {

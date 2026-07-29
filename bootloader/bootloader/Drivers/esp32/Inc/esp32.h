@@ -10,7 +10,8 @@ typedef enum {
     ESP32_STATE_AT,
     ESP32_STATE_PASSTHROUGH,
 
-    ESP32_EXECUTING_AT_COMMAND,
+    ESP32_SENDING_AT_COMMAND,
+    ESP32_RECEIVING_AT_RESPONSE,
     ESP32_AT_RESPONSE_READY,
 
     ESP32_ENABLING_WIFI_MODE,
@@ -35,6 +36,9 @@ typedef enum {
 typedef struct {
     Esp32State state;
     SerialModem *modem;
+
+    uint16_t response_length;
+    Esp32Status response_status;
     uint8_t response_buffer[ESP32_AT_BUFFER_SIZE];
 } Esp32;
 
