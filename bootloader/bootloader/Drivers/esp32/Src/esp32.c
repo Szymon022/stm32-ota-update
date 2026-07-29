@@ -40,7 +40,7 @@ void esp32_tick(Esp32 *esp32) {
             esp32->state = ESP32_STATE_AT;
             break;
 
-        case ESP32_SENDING_AT_COMMAND:
+        case ESP32_EXECUTING_AT_COMMAND:
             SerialModemSendStatus send_status;
 
             if(!serial_modem_is_send_complete(esp32->modem, &send_status)) {
@@ -62,14 +62,14 @@ void esp32_tick(Esp32 *esp32) {
             );
 
             if(receive_status == SERIAL_MODEM_TASK_STARTED) {
-                esp32->state = ESP32_RECEIVING_AT_RESPONSE;
+                esp32->state = ESP32_AT_RESPONSE_READY;
             } else if(receive_status == SERIAL_MODEM_TASK_REJECTED) {
                 esp32->state = ESP32_STATE_AT;
             }
             // retry on SERIAL_MODEM_TASK_BUSY
             break;
 
-        case ESP32_RECEIVING_AT_RESPONSE:
+        case ESP32_AT_RESPONSE_READY:
             // wait for esp32_receive_at_response() call to set the state
             break;
 
@@ -105,7 +105,7 @@ Esp32Status esp32_send_at_command(Esp32 *esp32, uint8_t *command, uint16_t lengt
     SerialModemTaskStatus send_status = serial_modem_send(esp32->modem, command, length);
 
     if(send_status == SERIAL_MODEM_TASK_STARTED) {
-        esp32->state = ESP32_SENDING_AT_COMMAND;
+        esp32->state = ESP32_EXECUTING_AT_COMMAND;
         return ESP32_STATUS_OK;
     } else if(send_status == SERIAL_MODEM_TASK_BUSY) {
         return ESP32_STATUS_PENDING;
@@ -125,11 +125,11 @@ Esp32Status esp32_receive_at_response(
 
     *length = 0;
 
-    if(esp32->state == ESP32_SENDING_AT_COMMAND) {
+    if(esp32->state == ESP32_EXECUTING_AT_COMMAND) {
         return ESP32_STATUS_PENDING;
     }
 
-    if(esp32->state != ESP32_RECEIVING_AT_RESPONSE) {
+    if(esp32->state != ESP32_AT_RESPONSE_READY) {
         return ESP32_STATUS_UNAVAILABLE;
     }
 
@@ -155,7 +155,7 @@ Esp32Status esp32_receive_at_response(
 }
 
 void esp32_clear_at_response(Esp32 *esp32) {
-    if(esp32 == NULL || esp32->state != ESP32_RECEIVING_AT_RESPONSE) return;
+    if(esp32 == NULL || esp32->state != ESP32_AT_RESPONSE_READY) return;
     esp32->state = ESP32_STATE_AT;
 }
 
