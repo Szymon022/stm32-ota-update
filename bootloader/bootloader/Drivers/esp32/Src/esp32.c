@@ -116,13 +116,14 @@ Esp32AtSendStatus esp32_send_at_command(Esp32 *esp32, uint8_t *command, uint16_t
 
 Esp32AtResponseStatus esp32_receive_at_response(
     Esp32 *esp32,
-    uint8_t *response,
-    uint16_t *response_length,
-    uint16_t max_response_length
+    uint8_t **response,
+    uint16_t *length
 ) {
-    if(esp32 == NULL || esp32->modem == NULL || response == NULL || response_length == NULL || max_response_length == 0) {
+    if(esp32 == NULL || esp32->modem == NULL || response == NULL || length == NULL) {
         return ESP32_AT_RESPONSE_INVALID_ARG;
     }
+
+    *length = 0;
 
     if(esp32->state == ESP32_SENDING_AT_COMMAND) {
         return ESP32_AT_RESPONSE_PENDING;
@@ -132,11 +133,10 @@ Esp32AtResponseStatus esp32_receive_at_response(
         return ESP32_AT_RESPONSE_UNAVAILABLE;
     }
 
-    *response_length = 0;
     SerialModemResponseStatus response_status;
-    uint16_t actual_length;
+    uint16_t response_length;
 
-    if(!serial_modem_is_response_available(esp32->modem, &actual_length, &response_status)) {
+    if(!serial_modem_is_response_available(esp32->modem, &response_length, &response_status)) {
         return ESP32_AT_RESPONSE_PENDING;
     }
 
@@ -145,20 +145,13 @@ Esp32AtResponseStatus esp32_receive_at_response(
         return ESP32_AT_RESPONSE_TIMEOUT;
     }  
 
-    *response_length = actual_length > max_response_length ? max_response_length : actual_length;
+    *response = esp32->response_buffer;
+    *length = response_length;
     esp32->state = ESP32_STATE_AT;
-    memcpy(response, esp32->response_buffer, *response_length);
 
-    if(actual_length > max_response_length || response_status == SERIAL_MODEM_RESPONSE_OVERFLOW) {
+    if(response_status == SERIAL_MODEM_RESPONSE_OVERFLOW) {
         return ESP32_AT_RESPONSE_OVERFLOW;
-    } 
-
-    if(response_status == SERIAL_MODEM_RESPONSE_OK) {
-        return ESP32_AT_RESPONSE_OK;
-    } else if(response_status == SERIAL_MODEM_RESPONSE_ERROR) {
-        return ESP32_AT_RESPONSE_ERROR;
     }
 
-    // all the states are handled above
-    return ESP32_AT_RESPONSE_UNAVAILABLE;
+    return (response_status == SERIAL_MODEM_RESPONSE_OK) ? ESP32_AT_RESPONSE_OK : ESP32_AT_RESPONSE_ERROR;
 }

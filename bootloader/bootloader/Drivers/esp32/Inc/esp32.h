@@ -53,9 +53,8 @@ bool esp32_exit_passthrough(Esp32 *esp32);
 Esp32AtSendStatus esp32_send_at_command(Esp32 *esp32, uint8_t *command, uint16_t length);
 Esp32AtResponseStatus esp32_receive_at_response(
     Esp32 *esp32,
-    uint8_t *response,
-    uint16_t *response_length,
-    uint16_t max_response_length
+    uint8_t **response,
+    uint16_t *response_length
 );
 
 #endif // ESP32_H

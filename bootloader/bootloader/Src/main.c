@@ -159,7 +159,6 @@ int main(void)
 
   uint32_t prev_time = HAL_GetTick();
   uint8_t debug[256];
-  uint8_t response[256];
 
   AppState app_state = APP_TIMER;
   while (1)
@@ -190,8 +189,9 @@ int main(void)
       break;
 
     case APP_ESP32_RECEIVEING_AT_RESPONSE:
+      uint8_t *response = NULL;
       uint16_t response_length;
-      Esp32AtResponseStatus response_status = esp32_receive_at_response(&esp32, response, &response_length, sizeof(response));
+      Esp32AtResponseStatus response_status = esp32_receive_at_response(&esp32, &response, &response_length);
 
       if(response_status == ESP32_AT_RESPONSE_PENDING) {
         break;
