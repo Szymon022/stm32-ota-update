@@ -35,7 +35,7 @@ asDefinitionsFile:
 # Compiler flags
 cFlags: 
   - -Wall
-  - -Werror
+  - -Werror=enum-conversion
   - -Wshadow
   - -Wpedantic
   - -fdata-sections

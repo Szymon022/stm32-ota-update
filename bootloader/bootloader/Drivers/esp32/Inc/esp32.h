@@ -6,14 +6,9 @@
 #include "serial_modem.h"
 
 typedef enum {
-    ESP32_STATE_ERROR,
     ESP32_STATE_AT,
     ESP32_STATE_PASSTHROUGH,
-
-    ESP32_SENDING_AT_COMMAND,
-    ESP32_RECEIVING_AT_RESPONSE,
-    ESP32_AT_RESPONSE_READY,
-
+    ESP32_STATE_ERROR,
     ESP32_ENABLING_WIFI_MODE,
     ESP32_CONNECTING_TO_WIFI,
     ESP32_CONNECTING_TO_SERVER,
@@ -21,6 +16,14 @@ typedef enum {
     ESP32_ENTERING_PASSTHROUGH_SENDING_MODE,
     ESP32_EXITTING_PASSTHROUGH_MODE
 } Esp32State;
+
+typedef enum {
+    ESP32_AT_IDLE,
+    ESP32_AT_SENDING,
+    ESP32_AT_RECEIVING,
+    ESP32_AT_RESPONSE_READY,
+} Esp32AtState;
+
 
 typedef enum {
     ESP32_STATUS_OK,
@@ -34,8 +37,9 @@ typedef enum {
 } Esp32Status;
 
 typedef struct {
-    Esp32State state;
     SerialModem *modem;
+    Esp32State state;
+    Esp32AtState at_state;
 
     uint16_t response_length;
     Esp32Status response_status;
