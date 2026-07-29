@@ -204,6 +204,7 @@ int main(void)
 
         app_state = APP_TIMER;
       }
+      esp32_clear_at_response(&esp32);
 
       break;
 

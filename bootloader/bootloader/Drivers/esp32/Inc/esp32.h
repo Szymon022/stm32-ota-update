@@ -46,6 +46,7 @@ bool esp32_exit_passthrough(Esp32 *esp32);
 
 Esp32Status esp32_send_at_command(Esp32 *esp32, uint8_t *command, uint16_t length);
 Esp32Status esp32_receive_at_response(Esp32 *esp32, uint8_t **response, uint16_t *response_length);
+void esp32_clear_at_response(Esp32 *esp32);
 
 const char *esp32_status_str(Esp32Status status);
 

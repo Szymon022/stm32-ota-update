@@ -141,19 +141,22 @@ Esp32Status esp32_receive_at_response(
     }
 
     if(response_status == SERIAL_MODEM_RESPONSE_TIMEOUT) {
-        esp32->state = ESP32_STATE_AT;
         return ESP32_STATUS_TIMEOUT;
     }  
 
     *response = esp32->response_buffer;
     *length = response_length;
-    esp32->state = ESP32_STATE_AT;
 
     if(response_status == SERIAL_MODEM_RESPONSE_OVERFLOW) {
         return ESP32_STATUS_OVERFLOW;
     }
 
     return (response_status == SERIAL_MODEM_RESPONSE_OK) ? ESP32_STATUS_OK : ESP32_STATUS_ERROR;
+}
+
+void esp32_clear_at_response(Esp32 *esp32) {
+    if(esp32 == NULL || esp32->state != ESP32_RECEIVING_AT_RESPONSE) return;
+    esp32->state = ESP32_STATE_AT;
 }
 
 const char *esp32_status_str(Esp32Status status) {
