@@ -155,3 +155,26 @@ Esp32Status esp32_receive_at_response(
 
     return (response_status == SERIAL_MODEM_RESPONSE_OK) ? ESP32_STATUS_OK : ESP32_STATUS_ERROR;
 }
+
+const char *esp32_status_str(Esp32Status status) {
+    switch (status) {
+        case ESP32_STATUS_OK:
+            return "ESP32_STATUS_OK";
+        case ESP32_STATUS_ERROR:
+            return "ESP32_STATUS_ERROR";
+        case ESP32_STATUS_TIMEOUT:
+            return "ESP32_STATUS_TIMEOUT";
+        case ESP32_STATUS_OVERFLOW:
+            return "ESP32_STATUS_OVERFLOW";
+        case ESP32_STATUS_PENDING:
+            return "ESP32_STATUS_PENDING";
+        case ESP32_STATUS_UNAVAILABLE:
+            return "ESP32_STATUS_UNAVAILABLE";
+        case ESP32_STATUS_INVALID_ARG:
+            return "ESP32_STATUS_INVALID_ARG";
+        case ESP32_STATUS_INVALID_STATE:
+            return "ESP32_STATUS_INVALID_STATE";
+        default:
+            return "undefined esp32 status";
+    };
+}

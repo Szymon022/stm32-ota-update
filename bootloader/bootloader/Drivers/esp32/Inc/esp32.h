@@ -51,4 +51,6 @@ Esp32Status esp32_receive_at_response(
     uint16_t *response_length
 );
 
+const char *esp32_status_str(Esp32Status status);
+
 #endif // ESP32_H
