@@ -22,21 +22,15 @@ typedef enum {
 } Esp32State;
 
 typedef enum {
-    ESP32_AT_RESPONSE_OK,
-    ESP32_AT_RESPONSE_ERROR,
-    ESP32_AT_RESPONSE_TIMEOUT,
-    ESP32_AT_RESPONSE_OVERFLOW,
-    ESP32_AT_RESPONSE_PENDING,
-    ESP32_AT_RESPONSE_UNAVAILABLE,
-    ESP32_AT_RESPONSE_INVALID_ARG,
-} Esp32AtResponseStatus;
-
-typedef enum {
-    ESP32_AT_SEND_OK,
-    ESP32_AT_SEND_BUSY,
-    ESP32_AT_SEND_INVALID_STATE,
-    ESP32_AT_SEND_INVALID_ARG,
-} Esp32AtSendStatus;
+    ESP32_STATUS_OK,
+    ESP32_STATUS_ERROR,
+    ESP32_STATUS_TIMEOUT,
+    ESP32_STATUS_OVERFLOW,
+    ESP32_STATUS_PENDING,
+    ESP32_STATUS_UNAVAILABLE,
+    ESP32_STATUS_INVALID_ARG,
+    ESP32_STATUS_INVALID_STATE
+} Esp32Status;
 
 typedef struct {
     Esp32State state;
@@ -50,8 +44,8 @@ void esp32_tick(Esp32 *esp32);
 bool esp32_enable_passthrough(Esp32 *esp32);
 bool esp32_exit_passthrough(Esp32 *esp32);
 
-Esp32AtSendStatus esp32_send_at_command(Esp32 *esp32, uint8_t *command, uint16_t length);
-Esp32AtResponseStatus esp32_receive_at_response(
+Esp32Status esp32_send_at_command(Esp32 *esp32, uint8_t *command, uint16_t length);
+Esp32Status esp32_receive_at_response(
     Esp32 *esp32,
     uint8_t **response,
     uint16_t *response_length

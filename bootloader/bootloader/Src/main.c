@@ -174,13 +174,13 @@ int main(void)
       break;
 
     case APP_ESP32_SENDING_AT_COMMAND:
-      Esp32AtSendStatus send_status = esp32_send_at_command(&esp32, command, sizeof(command) - 1);
-      if(send_status == ESP32_AT_SEND_OK) {
+      Esp32Status send_status = esp32_send_at_command(&esp32, command, sizeof(command) - 1);
+      if(send_status == ESP32_STATUS_OK) {
         app_state = APP_ESP32_RECEIVEING_AT_RESPONSE;
       } else {
-        const char *send_status_str = send_status == ESP32_AT_SEND_BUSY ? "ESP32_AT_SEND_BUSY" :
-                                      send_status == ESP32_AT_SEND_INVALID_ARG  ? "ESP32_AT_SEND_INVALID_ARG" :
-                                      send_status == ESP32_AT_SEND_INVALID_STATE ? "ESP32_AT_SEND_INVALID_STATE" : "ESP32_AT_SEND undefined";
+        const char *send_status_str = send_status == ESP32_STATUS_PENDING? "ESP32_STATUS_BUSY" :
+                                      send_status == ESP32_STATUS_INVALID_ARG  ? "ESP32_STATUS_INVALID_ARG" :
+                                      send_status == ESP32_STATUS_INVALID_STATE ? "ESP32_STATUS_INVALID_STATE" : "ESP32_STATUS undefined";
         uint16_t debug_length = snprintf((char *)debug, sizeof(debug), "esp32_send_at_command: %s\r\n", send_status_str);
         uart_write(&lenovo_uart, debug, debug_length);
         app_state = APP_TIMER;
@@ -191,23 +191,23 @@ int main(void)
     case APP_ESP32_RECEIVEING_AT_RESPONSE:
       uint8_t *response = NULL;
       uint16_t response_length;
-      Esp32AtResponseStatus response_status = esp32_receive_at_response(&esp32, &response, &response_length);
+      Esp32Status response_status = esp32_receive_at_response(&esp32, &response, &response_length);
 
-      if(response_status == ESP32_AT_RESPONSE_PENDING) {
+      if(response_status == ESP32_STATUS_PENDING) {
         break;
       }
       
-      if(response_status == ESP32_AT_RESPONSE_OK || response_status == ESP32_AT_RESPONSE_ERROR) {
+      if(response_status == ESP32_STATUS_OK || response_status == ESP32_STATUS_ERROR) {
         int debug_length = snprintf((char *)debug, sizeof(debug), "[%s:%d]:%.*s\r\n", "OK", response_length, response_length, response);
         uart_write(&lenovo_uart, debug, debug_length);
         app_state = APP_TIMER;
       } else {
-        const char *status_msg = response_status == ESP32_AT_RESPONSE_UNAVAILABLE? "UNAVAILABLE"
-                           : response_status == ESP32_AT_RESPONSE_INVALID_ARG  ? "INVALID_ARG"
-                           : response_status == ESP32_AT_RESPONSE_OVERFLOW ? "OVERFLOW"
-                           : response_status == ESP32_AT_RESPONSE_TIMEOUT ? "TIMEOUT"
-                           : response_status == ESP32_AT_RESPONSE_PENDING ? "PENDING"
-                           : "ESP32_AT_RESPONSE undefined";
+        const char *status_msg = response_status == ESP32_STATUS_UNAVAILABLE? "UNAVAILABLE"
+                           : response_status == ESP32_STATUS_INVALID_ARG  ? "INVALID_ARG"
+                           : response_status == ESP32_STATUS_OVERFLOW ? "OVERFLOW"
+                           : response_status == ESP32_STATUS_TIMEOUT ? "TIMEOUT"
+                           : response_status == ESP32_STATUS_PENDING ? "PENDING"
+                           : "ESP32_STATUS undefined";
         int debug_length = snprintf((char *)debug, sizeof(debug), "[%s:%d]:%.*s\r\n", status_msg, response_length, response_length, response);
         uart_write(&lenovo_uart, debug, debug_length);
 
