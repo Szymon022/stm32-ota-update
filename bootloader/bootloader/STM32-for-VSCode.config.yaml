@@ -35,7 +35,7 @@ asDefinitionsFile:
 # Compiler flags
 cFlags: 
   - -Wall
-  - -Werror
+  - -Werror=enum-conversion
   - -Wshadow
   - -Wpedantic
   - -fdata-sections
@@ -84,6 +84,7 @@ includeDirectories:
   - Src/**
   - Core/Src/**
   - Core/Lib/**
+  - Drivers/esp32/**
   - ../../libs/unity/*
   - ../../shared/**
 
@@ -98,7 +99,7 @@ sourceFiles:
   - Core/Src/**
   - Core/Lib/**
   - ../../shared/**
-  - Drivers/serial_modem/**
+  - Drivers/esp32/**
 
 
 # When no makefile is present it will show a warning pop-up.

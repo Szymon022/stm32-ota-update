@@ -23,6 +23,7 @@
 /* USER CODE BEGIN Includes */
 #include "bootloader.h"
 #include "serial_modem.h"
+#include "esp32.h"
 #include <stdio.h>
 /* USER CODE END Includes */
 
@@ -31,8 +32,8 @@
 
 typedef enum {
   APP_TIMER,
-  APP_SERIAL_MODEM_SENDING_COMMAND,
-  APP_SERIAL_MODEM_RECEIVING_RESPONSE,
+  APP_ESP32_SENDING_AT_COMMAND,
+  APP_ESP32_RECEIVEING_AT_RESPONSE,
   APP_LENOVO_SENDING_MESSAGE
 } AppState;
 
@@ -65,26 +66,6 @@ static void MX_GPIO_Init(void);
 static void MX_USART2_UART_Init(void);
 static void MX_USART3_UART_Init(void);
 /* USER CODE BEGIN PFP */
-
-static bool parse_response_status(const uint8_t *data, const uint16_t length, SerialModemResponseStatus *response_status) {
-    const char *heystack = (char *)data;
-
-    SerialModemResponseStatus tmp_status;
-
-    if(strstr(heystack, "OK\r\n") != NULL) {
-        tmp_status = SERIAL_MODEM_RESPONSE_OK;
-    } else if(strstr(heystack, "ERROR\r\n") != NULL) {
-        tmp_status = SERIAL_MODEM_RESPONSE_ERROR;
-    } else {
-        tmp_status = SERIAL_MODEM_RESPONSE_PENDING;
-    }
-
-    if(response_status != NULL) {
-      *response_status = tmp_status;
-    }
-
-    return *response_status == SERIAL_MODEM_RESPONSE_OK || *response_status == SERIAL_MODEM_RESPONSE_ERROR;
-}
 
 /* USER CODE END PFP */
 
@@ -138,7 +119,16 @@ int main(void)
   // +1 becase implementation uses circular buffer which has real capacity of 1 less than buffer size
   uint8_t serial_modem_rx_buffer[256 + 1];
 
-  if(!uart_init(&serial_modem_uart, serial_modem_uart_handle, serial_modem_tx_buffer, sizeof(serial_modem_tx_buffer), serial_modem_rx_buffer, sizeof(serial_modem_rx_buffer))) {
+  bool serial_init = uart_init(
+    &serial_modem_uart, 
+    serial_modem_uart_handle,
+    serial_modem_tx_buffer,
+    sizeof(serial_modem_tx_buffer),
+    serial_modem_rx_buffer, 
+    sizeof(serial_modem_rx_buffer)
+  );
+
+  if(!serial_init) {
     Error_Handler();
   }
 
@@ -156,6 +146,11 @@ int main(void)
     Error_Handler();
   }
 
+  Esp32 esp32;
+  if(!esp32_init(&esp32, &serial_modem)) {
+    Error_Handler();
+  }
+
   UART_WRITE_LITERAL(&lenovo_uart, "HELLO LENOVO!\r\n");
 
 
@@ -164,7 +159,6 @@ int main(void)
 
   uint32_t prev_time = HAL_GetTick();
   uint8_t debug[256];
-  uint8_t response[256];
 
   AppState app_state = APP_TIMER;
   while (1)
@@ -174,46 +168,43 @@ int main(void)
     switch(app_state) {
     case APP_TIMER:
       if(current_time - prev_time > 1000) {
-        if(serial_modem_send(&serial_modem, command, sizeof(command) - 1) == SERIAL_MODEM_TASK_STARTED) {
           prev_time = current_time;
-          app_state = APP_SERIAL_MODEM_SENDING_COMMAND;
-        }      
+          app_state = APP_ESP32_SENDING_AT_COMMAND;
       }
       break;
 
-    case APP_SERIAL_MODEM_SENDING_COMMAND:
-      SerialModemSendStatus send_status;
-      if(!serial_modem_is_send_complete(&serial_modem, &send_status)) {
+    case APP_ESP32_SENDING_AT_COMMAND:
+      Esp32Status send_status = esp32_send_at_command(&esp32, command, sizeof(command) - 1);
+      if(send_status == ESP32_STATUS_OK) {
+        app_state = APP_ESP32_RECEIVEING_AT_RESPONSE;
+      } else {
+        uint16_t debug_length = snprintf((char *)debug, sizeof(debug), "esp32_send_at_command: %s\r\n", esp32_status_str(send_status));
+        uart_write(&lenovo_uart, debug, debug_length);
+        app_state = APP_TIMER;
+      }     
+
+      break;
+
+    case APP_ESP32_RECEIVEING_AT_RESPONSE:
+      uint8_t *response = NULL;
+      uint16_t response_length;
+      Esp32Status response_status = esp32_receive_at_response(&esp32, &response, &response_length);
+
+      if(response_status == ESP32_STATUS_PENDING) {
         break;
       }
       
-      if(send_status == SERIAL_MODEM_SEND_OK) {
-        if(serial_modem_receive(&serial_modem, response, sizeof(response), parse_response_status) == SERIAL_MODEM_TASK_STARTED) {
-          app_state = APP_SERIAL_MODEM_RECEIVING_RESPONSE;
-        }
-      } else if(send_status == SERIAL_MODEM_SEND_TIMEOUT) {
-        UART_WRITE_LITERAL(&lenovo_uart, "SerialModem send timed out. Check connection\r\n");
+      if(response_status == ESP32_STATUS_OK || response_status == ESP32_STATUS_ERROR) {
+        int debug_length = snprintf((char *)debug, sizeof(debug), "[%s:%d]:%.*s\r\n", "OK", response_length, response_length, response);
+        uart_write(&lenovo_uart, debug, debug_length);
+        app_state = APP_TIMER;
+      } else {
+        int debug_length = snprintf((char *)debug, sizeof(debug), "[%s:%d]:%.*s\r\n", esp32_status_str(response_status), response_length, response_length, response);
+        uart_write(&lenovo_uart, debug, debug_length);
+
         app_state = APP_TIMER;
       }
-
-      break;
-
-    case APP_SERIAL_MODEM_RECEIVING_RESPONSE:
-      uint16_t response_length;
-      SerialModemResponseStatus response_status;
-      
-      if(!serial_modem_is_response_available(&serial_modem, &response_length, &response_status)) {
-        break;
-      }
-
-      char *status_msg = response_status == SERIAL_MODEM_RESPONSE_ERROR ? "ERROR"
-                         : response_status == SERIAL_MODEM_RESPONSE_OK  ? "OK"
-                         : response_status == SERIAL_MODEM_RESPONSE_OVERFLOW ? "OVERFLOW"
-                         : response_status == SERIAL_MODEM_RESPONSE_TIMEOUT ? "TIMEOUT"
-                         : "UNKNOWN";
-      int debug_length = snprintf((char *)debug, sizeof(debug), "[%s:%d]:%.*s\r\n", status_msg, response_length, response_length, response);
-      uart_write(&lenovo_uart, debug, debug_length);
-      app_state = APP_TIMER;
+      esp32_clear_at_response(&esp32);
 
       break;
 
@@ -222,7 +213,7 @@ int main(void)
       Error_Handler();
     }
 
-    serial_modem_tick(&serial_modem);
+    esp32_tick(&esp32);
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
