@@ -7,14 +7,7 @@
 
 typedef enum {
     ESP32_STATE_AT,
-    ESP32_STATE_PASSTHROUGH,
     ESP32_STATE_ERROR,
-    ESP32_ENABLING_WIFI_MODE,
-    ESP32_CONNECTING_TO_WIFI,
-    ESP32_CONNECTING_TO_SERVER,
-    ESP32_ENABLING_PASSTHROUGH_RECEIVING_MODE,
-    ESP32_ENTERING_PASSTHROUGH_SENDING_MODE,
-    ESP32_EXITTING_PASSTHROUGH_MODE
 } Esp32State;
 
 typedef enum {
@@ -48,9 +41,6 @@ typedef struct {
 
 bool esp32_init(Esp32 *esp32, SerialModem *modem);
 void esp32_tick(Esp32 *esp32);
-
-bool esp32_enable_passthrough(Esp32 *esp32);
-bool esp32_exit_passthrough(Esp32 *esp32);
 
 Esp32Status esp32_send_at_command(Esp32 *esp32, uint8_t *command, uint16_t length);
 Esp32Status esp32_receive_at_response(Esp32 *esp32, uint8_t **response, uint16_t *response_length);

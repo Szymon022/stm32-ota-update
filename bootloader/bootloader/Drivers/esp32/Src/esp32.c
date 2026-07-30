@@ -25,7 +25,7 @@ bool esp32_init(Esp32 *esp32, SerialModem *modem) {
     if(esp32 == NULL || modem == NULL) return false;
 
     esp32->modem = modem;
-    esp32->state = ESP32_EXITTING_PASSTHROUGH_MODE;
+    esp32->state = ESP32_STATE_AT;
     esp32->at_state = ESP32_AT_IDLE;
 
     esp32->response_length = 0;
@@ -113,35 +113,13 @@ void esp32_tick(Esp32 *esp32) {
     serial_modem_tick(esp32->modem);
 
     switch(esp32->state) {
-        case ESP32_EXITTING_PASSTHROUGH_MODE:
-            // TODO: actually exit passthrough mode
-            esp32->state = ESP32_STATE_AT;
+        case ESP32_STATE_ERROR:
             break;
 
         case ESP32_STATE_AT:
             handle_at_state(esp32);
             break;
-
-        default: 
-            // TODO: Handle unknown states
-            esp32->state = ESP32_STATE_AT;
-            break;
     }
-}
-
-bool esp32_enable_passthrough(Esp32 *esp32) {
-    if(esp32 == NULL || esp32->state != ESP32_STATE_AT) return false;
-
-    esp32->state = ESP32_ENABLING_WIFI_MODE;
-
-    return true;
-}
-
-bool esp32_exit_passthrough(Esp32 *esp32) {
-    if(esp32 == NULL || esp32->state != ESP32_STATE_PASSTHROUGH) return false;
-
-    esp32->state = ESP32_EXITTING_PASSTHROUGH_MODE;
-    return true;
 }
 
 Esp32Status esp32_send_at_command(Esp32 *esp32, uint8_t *command, uint16_t length) {
