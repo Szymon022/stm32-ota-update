@@ -14,7 +14,14 @@ typedef enum {
     ESP32_AT_IDLE,
     ESP32_AT_SENDING,
     ESP32_AT_RECEIVING,
-    ESP32_AT_RESPONSE_READY,
+
+    ESP32_AT_INIT_BIN_SEND,         // send AT+CIPSEND=x
+    ESP32_AT_WAITING_FOR_PROMPT,    // wait for > return
+    ESP32_AT_SENDING_BIN,           // send binary data
+    ESP32_AT_RECEIVING_BIN_STATUS,  // receive CIPSEND status
+    ESP32_AT_RECEIVING_BIN,         // receive response 
+
+    ESP32_AT_RESPONSE_READY
 } Esp32AtState;
 
 
@@ -43,6 +50,7 @@ bool esp32_init(Esp32 *esp32, SerialModem *modem);
 void esp32_tick(Esp32 *esp32);
 
 Esp32Status esp32_send_at_command(Esp32 *esp32, uint8_t *command, uint16_t length);
+Esp32Status esp32_send_binary(Esp32 *esp32, uint8_t *payload, uint16_t length);
 Esp32Status esp32_receive_at_response(Esp32 *esp32, uint8_t **response, uint16_t *response_length);
 void esp32_clear_at_response(Esp32 *esp32);
 
