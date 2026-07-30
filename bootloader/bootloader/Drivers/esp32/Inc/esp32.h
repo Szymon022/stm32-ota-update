@@ -15,11 +15,11 @@ typedef enum {
     ESP32_AT_SENDING,
     ESP32_AT_RECEIVING,
 
-    ESP32_AT_INIT_BIN_SEND,         // send AT+CIPSEND=x
-    ESP32_AT_WAITING_FOR_PROMPT,    // wait for > return
-    ESP32_AT_SENDING_BIN,           // send binary data
-    ESP32_AT_RECEIVING_BIN_STATUS,  // receive CIPSEND status
-    ESP32_AT_RECEIVING_BIN,         // receive response 
+    ESP32_AT_INIT_BIN_SEND,             // send AT+CIPSEND=x
+    ESP32_AT_WAITING_FOR_PROMPT,        // wait for > return
+    ESP32_AT_SENDING_BIN,               // send binary data
+    ESP32_AT_RECEIVING_BIN_SEND_STATUS, // receive CIPSEND status
+    ESP32_AT_RECEIVING_BIN,             // receive response 
 
     ESP32_AT_RESPONSE_READY
 } Esp32AtState;
@@ -41,8 +41,14 @@ typedef struct {
     Esp32State state;
     Esp32AtState at_state;
 
+
+    uint8_t cip_send_buffer[32];
     uint16_t response_length;
     Esp32Status response_status;
+
+    const uint8_t *bin_payload;
+    uint16_t bin_payload_length;
+
     uint8_t response_buffer[ESP32_AT_BUFFER_SIZE];
 } Esp32;
 
