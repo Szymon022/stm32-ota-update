@@ -3,6 +3,7 @@
     {
       "name": "STM32",
       "includePath": [
+        "../../libs/fff",
         "../../libs/unity",
         "../../shared/datastructures/Inc",
         "Drivers/CMSIS/Device/ST/STM32F4xx/Include",

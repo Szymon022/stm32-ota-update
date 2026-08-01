@@ -4,18 +4,9 @@
 
 #include "circular_buffer.h"
 #include "stm32f4xx_hal.h"
+#include "uart_types.h"
 
 #define UART_WRITE_LITERAL(uart_ptr, str) uart_write(uart_ptr, (uint8_t *)(str), sizeof(str) - 1)
-
-typedef struct {
-    UART_HandleTypeDef *uart_handle;
-    CircBuffer tx_buffer;
-    CircBuffer rx_buffer;
-    uint8_t tx_byte;
-    uint8_t rx_byte;
-    volatile bool is_transferring;
-    volatile bool is_rx_enabled; 
-} Uart;
 
 bool uart_init(Uart *uart, UART_HandleTypeDef *uart_handle,
                uint8_t *tx_buffer, uint16_t tx_n,

@@ -1,4 +1,5 @@
 #include "serial_modem.h"
+#include "uart.h"
 
 #define OK_RESPONSE "OK\r\n"
 #define ERROR_RESPONSE "ERROR\r\n"

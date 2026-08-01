@@ -193,6 +193,7 @@ AS_INCLUDES = \
 
 # C includes
 C_INCLUDES =  \
+-I../../libs/fff \
 -I../../libs/unity \
 -I../../shared/datastructures/Inc \
 -IDrivers/CMSIS/Device/ST/STM32F4xx/Include \

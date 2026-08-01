@@ -1,7 +1,7 @@
 #ifndef SERIAL_SERIAL_MODEM_H
 #define SERIAL_SERIAL_MODEM_H
 
-#include "uart.h"
+#include "uart_types.h"
 
 typedef enum {
     SERIAL_MODEM_STATE_IDLE,

@@ -1,0 +1,55 @@
+CC = gcc
+CC_FLAGS = -Wall
+
+LIBS_DIR = ../../../libs
+DRIVERS_DIR = ../Drivers
+SHARED_DIR = ../../../shared
+
+INCLUDES = $(LIBS_DIR)/unity \
+			$(LIBS_DIR)/fff \
+			../Inc \
+			$(DRIVERS_DIR)/esp32/Inc \
+			$(DRIVERS_DIR)/uart/Inc \
+			$(DRIVERS_DIR)/CMSIS/Include \
+			$(DRIVERS_DIR)/CMSIS/Device/ST/STM32F4xx/Include \
+			$(DRIVERS_DIR)/STM32F4xx_HAL_Driver/Inc \
+			$(SHARED_DIR)/datastructures/Inc \
+
+TEST_SOURCES = $(LIBS_DIR)/unity/unity.c 
+
+INCLUDE_FLAGS = $(addprefix -I, $(INCLUDES))
+
+OUTPUT_DIR = ../build/tests
+
+
+all: clean unit_tests
+
+ESP32_PARSERS_TEST_SOURCES = ./Drivers/esp32/esp32_parsers_test.c \
+						$(DRIVERS_DIR)/esp32/Src/esp32_parsers.c
+
+ESP32_PARSERS_BIN = $(OUTPUT_DIR)/esp32_parsers_test
+$(ESP32_PARSERS_BIN): $(ESP32_PARSERS_TEST_SOURCES) $(INCLUDES)
+	mkdir -p $(OUTPUT_DIR)
+	$(CC) $(CC_FLAGS) $(INCLUDE_FLAGS) $(TEST_SOURCES) $(ESP32_PARSERS_TEST_SOURCES) -o $@
+
+
+
+ESP32_TEST_SOURCES = ./Drivers/esp32/esp32_test.c \
+						$(DRIVERS_DIR)/esp32/Src/esp32.c \
+						$(DRIVERS_DIR)/esp32/Src/esp32_parsers.c
+
+ESP32_BIN = $(OUTPUT_DIR)/esp32_test
+$(ESP32_BIN): $(ESP32_TEST_SOURCES) $(INCLUDES)
+	mkdir -p $(OUTPUT_DIR)
+	$(CC) $(CC_FLAGS) $(INCLUDE_FLAGS) $(TEST_SOURCES) $(ESP32_TEST_SOURCES) -o $@
+
+TEST_TARGETS = $(ESP32_PARSERS_BIN) \
+				$(ESP32_BIN)
+
+unit_tests: $(TEST_TARGETS)
+	@./$(ESP32_PARSERS_BIN)
+	@./$(ESP32_BIN)
+
+clean:
+	rm -rf $(OUTPUT_DIR)
+

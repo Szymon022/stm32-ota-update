@@ -22,6 +22,7 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "bootloader.h"
+#include "uart.h"
 #include "serial_modem.h"
 #include "esp32.h"
 #include <stdio.h>
