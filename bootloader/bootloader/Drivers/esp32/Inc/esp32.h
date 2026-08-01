@@ -4,6 +4,7 @@
 #define ESP32_AT_BUFFER_SIZE (256U)
 
 #include "serial_modem.h"
+#include "esp32_parsers.h"
 
 typedef enum {
     ESP32_STATE_AT,
@@ -58,6 +59,7 @@ void esp32_tick(Esp32 *esp32);
 Esp32Status esp32_send_at_command(Esp32 *esp32, uint8_t *command, uint16_t length);
 Esp32Status esp32_send_binary(Esp32 *esp32, uint8_t *payload, uint16_t length);
 Esp32Status esp32_receive_at_response(Esp32 *esp32, uint8_t **response, uint16_t *response_length);
+Esp32Status esp32_receive_binary(Esp32 *esp32, uint8_t **response, uint16_t *response_length);
 void esp32_clear_at_response(Esp32 *esp32);
 
 const char *esp32_status_str(Esp32Status status);

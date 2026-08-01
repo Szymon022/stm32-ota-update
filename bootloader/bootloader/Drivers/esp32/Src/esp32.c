@@ -69,7 +69,26 @@ static bool parse_bin_send_status(const uint8_t *data, const uint16_t length, Se
 static bool parse_bin_response(const uint8_t *data, const uint16_t length, SerialModemResponseStatus *response_status) {
     if(data == NULL) return false;
 
-    return true;
+    uint8_t *payload;
+    uint16_t payload_length;
+
+    SerialModemResponseStatus status;
+
+    if(!parse_ipd_message(data, length, &payload, &payload_length)) {
+        if(length >= 7 && memcmp((char *)data, "ERROR\r\n", 7) == 0) {
+            status = SERIAL_MODEM_RESPONSE_ERROR;
+        } else {
+            status = SERIAL_MODEM_RESPONSE_PENDING;
+        }
+    } else {
+       status = SERIAL_MODEM_RESPONSE_OK; 
+    }
+
+    if(response_status != NULL) {
+        *response_status = status;
+    }
+
+    return status == SERIAL_MODEM_RESPONSE_OK || status == SERIAL_MODEM_RESPONSE_ERROR;
 }
 
 bool esp32_init(Esp32 *esp32, SerialModem *modem) {
@@ -289,7 +308,17 @@ static void handle_at_state(Esp32 *esp32) {
                 break;
             }
 
-            esp32->response_length = response_length,
+            if(response_status == SERIAL_MODEM_RESPONSE_OK) {
+                uint16_t payload_length;
+                uint8_t *payload;
+
+                parse_ipd_message(esp32->response_buffer, response_length, &payload, &payload_length);
+                memmove(esp32->response_buffer, payload, payload_length);
+                esp32->response_length = payload_length;
+            } else {
+                esp32->response_length = response_length,
+                esp32->at_state = ESP32_AT_RESPONSE_READY;
+            }
             esp32->response_status = serial_response_to_esp32_status(response_status);
             esp32->at_state = ESP32_AT_RESPONSE_READY;
 
