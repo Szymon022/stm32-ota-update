@@ -24,8 +24,10 @@ bool parse_ipd_message(const uint8_t *data, const uint16_t length, uint8_t **out
         return false;
     }
 
+
     uint16_t pre_data_length = i;
     // there is not enough data
+
     if(pre_data_length + 1 + parsed_length != length) {
         return false;
     }
