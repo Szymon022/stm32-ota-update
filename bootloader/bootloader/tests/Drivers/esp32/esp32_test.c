@@ -10,19 +10,254 @@ FAKE_VALUE_FUNC(SerialModemTaskStatus, serial_modem_receive, SerialModem *, uint
 FAKE_VALUE_FUNC(bool, serial_modem_is_send_complete, const SerialModem *, SerialModemSendStatus *);
 FAKE_VALUE_FUNC(bool, serial_modem_is_response_available, const SerialModem *, uint16_t *, SerialModemResponseStatus *);
 
-Esp32 sut;
+static Esp32 esp;
+static SerialModem dummy_modem;
+static uint8_t dummy_command[] = "AT\r\n";
 
-void setUp() {}
-void tearDown() {}
-
-void esp32_init_fails_on_null_esp() {
-    TEST_ASSERT_FALSE(esp32_init(NULL, NULL));
+static bool custom_is_send_complete_ok(const SerialModem *modem, SerialModemSendStatus *status) {
+    if (status != NULL) {
+        *status = SERIAL_MODEM_SEND_OK;
+    }
+    return true;
 }
+
+static bool custom_is_response_available_ok(const SerialModem *modem, uint16_t *length, SerialModemResponseStatus *status) {
+    if (length != NULL) {
+        *length = 4; // Mock response length
+    }
+    if (status != NULL) {
+        *status = SERIAL_MODEM_RESPONSE_OK;
+    }
+    return true;
+}
+
+void setUp(void) {
+    RESET_FAKE(serial_modem_tick);
+    RESET_FAKE(serial_modem_send);
+    RESET_FAKE(serial_modem_receive);
+    RESET_FAKE(serial_modem_is_send_complete);
+    RESET_FAKE(serial_modem_is_response_available);
+
+    memset(&esp, 0, sizeof(Esp32));
+    memset(&dummy_modem, 0, sizeof(SerialModem));
+}
+
+void tearDown(void) {
+}
+
+
+void test_esp32_init_validates_null_pointers(void) {
+    bool result = esp32_init(NULL, &dummy_modem);
+    TEST_ASSERT_FALSE(result);
+
+    result = esp32_init(&esp, NULL);
+    TEST_ASSERT_FALSE(result);
+}
+
+void test_esp32_init_sets_initial_state(void) {
+    bool result = esp32_init(&esp, &dummy_modem);
+    
+    TEST_ASSERT_TRUE(result);
+    TEST_ASSERT_EQUAL_PTR(&dummy_modem, esp.modem);
+    
+    TEST_ASSERT_EQUAL(ESP32_STATE_AT, esp.state);
+    TEST_ASSERT_EQUAL(ESP32_AT_IDLE, esp.at_state);
+    TEST_ASSERT_EQUAL(0, esp.response_length);
+    TEST_ASSERT_EQUAL(ESP32_STATUS_UNAVAILABLE, esp.response_status);
+
+    TEST_ASSERT_EQUAL_PTR(NULL, esp.bin_payload);
+    TEST_ASSERT_EQUAL(0, esp.bin_payload_length);
+}
+
+void test_esp32_send_at_command_validates_input() {
+    Esp32Status result = esp32_send_at_command(NULL, "AT\r\n", 4);
+
+    TEST_ASSERT_EQUAL(ESP32_STATUS_INVALID_ARG, result);
+
+    result = esp32_send_at_command(&esp, NULL, 15);
+    TEST_ASSERT_EQUAL(ESP32_STATUS_INVALID_ARG, result);
+
+    result = esp32_send_at_command(&esp, "AT\r\n", 0);
+    TEST_ASSERT_EQUAL(ESP32_STATUS_INVALID_ARG, result);
+}
+
+void test_esp32_send_at_command_success(void) {
+    esp32_init(&esp, &dummy_modem);
+    
+    // Arrange: Mock the modem to immediately start the task
+    serial_modem_send_fake.return_val = SERIAL_MODEM_TASK_STARTED;
+
+    // Act
+    Esp32Status status = esp32_send_at_command(&esp, dummy_command, sizeof(dummy_command));
+
+    // Assert
+    TEST_ASSERT_EQUAL(ESP32_STATUS_OK, status);
+    
+    // Validates state transition to ESP32_AT_SENDING[cite: 7]
+    TEST_ASSERT_EQUAL(ESP32_AT_SENDING, esp.at_state);
+    
+    // Validates the modem received the exact payload
+    TEST_ASSERT_EQUAL(1, serial_modem_send_fake.call_count);
+    TEST_ASSERT_EQUAL_PTR(dummy_command, serial_modem_send_fake.arg1_val);
+}
+
+void test_esp32_send_at_command_returns_invalid_state() {
+    esp32_init(&esp, &dummy_modem);
+    esp.state = ESP32_STATE_ERROR;
+
+    Esp32Status status = esp32_send_at_command(&esp, "AT\r\n", 4);
+
+    TEST_ASSERT_EQUAL(ESP32_STATUS_INVALID_STATE, status);
+}
+
+void test_esp32_send_at_command_resets_response_data() {
+    esp32_init(&esp, &dummy_modem);
+    esp.response_length = 10;
+
+    serial_modem_send_fake.return_val = SERIAL_MODEM_TASK_STARTED;
+
+    esp32_send_at_command(&esp, dummy_command, sizeof(dummy_command));
+    TEST_ASSERT_EQUAL_UINT16(0, esp.response_length);
+    TEST_ASSERT_EQUAL(ESP32_STATUS_PENDING, esp.response_status);
+}
+
+void test_esp32_send_at_command_returns_pending_when_modem_busy(void) {
+    esp32_init(&esp, &dummy_modem);
+    
+    // Arrange: Mock the modem to report it is busy
+    serial_modem_send_fake.return_val = SERIAL_MODEM_TASK_BUSY;
+
+    // Act
+    Esp32Status status = esp32_send_at_command(&esp, dummy_command, sizeof(dummy_command));
+
+    // Assert: Validates that a busy modem returns ESP32_STATUS_PENDING[cite: 7]
+    TEST_ASSERT_EQUAL(ESP32_STATUS_PENDING, status);
+    TEST_ASSERT_EQUAL(ESP32_AT_IDLE, esp.at_state); // State should not transition
+}
+
+void test_esp32_tick_stays_at_sending_if_send_pending() {
+    esp32_init(&esp, &dummy_modem);
+    esp.at_state = ESP32_AT_SENDING;
+
+    serial_modem_is_send_complete_fake.return_val = false;
+
+    esp32_tick(&esp);
+
+    TEST_ASSERT_EQUAL(1, serial_modem_is_send_complete_fake.call_count);
+    TEST_ASSERT_EQUAL(0, serial_modem_receive_fake.call_count);
+    
+    TEST_ASSERT_EQUAL(ESP32_AT_SENDING, esp.at_state);
+}
+
+void test_esp32_tick_transitions_from_sending_to_receiving(void) {
+    esp32_init(&esp, &dummy_modem);
+    esp.at_state = ESP32_AT_SENDING; // Manually force state for unit testing
+
+    // Arrange: Mock send complete to true/OK, and receive to STARTED
+    serial_modem_is_send_complete_fake.custom_fake = custom_is_send_complete_ok;
+    serial_modem_receive_fake.return_val = SERIAL_MODEM_TASK_STARTED;
+
+    // Act
+    esp32_tick(&esp);
+
+    // Assert
+    TEST_ASSERT_EQUAL(1, serial_modem_tick_fake.call_count);
+    TEST_ASSERT_EQUAL(1, serial_modem_is_send_complete_fake.call_count);
+    TEST_ASSERT_EQUAL(1, serial_modem_receive_fake.call_count);
+    
+    // Validates state transitions to receiving after sending completes successfully[cite: 7]
+    TEST_ASSERT_EQUAL(ESP32_AT_RECEIVING, esp.at_state);
+}
+
+void test_esp32_tick_transitions_from_sending_to_idle(void) {
+    esp32_init(&esp, &dummy_modem);
+    esp.at_state = ESP32_AT_SENDING; // Manually force state for unit testing
+
+    // Arrange: Mock send complete to true/OK, and receive to STARTED
+    serial_modem_is_send_complete_fake.custom_fake = custom_is_send_complete_ok;
+    serial_modem_receive_fake.return_val = SERIAL_MODEM_TASK_REJECTED;
+
+    // Act
+    esp32_tick(&esp);
+
+    // Assert
+    TEST_ASSERT_EQUAL(1, serial_modem_tick_fake.call_count);
+    TEST_ASSERT_EQUAL(1, serial_modem_is_send_complete_fake.call_count);
+    TEST_ASSERT_EQUAL(1, serial_modem_receive_fake.call_count);
+    
+    // Validates state transitions to receiving after sending completes successfully[cite: 7]
+    TEST_ASSERT_EQUAL(ESP32_AT_IDLE, esp.at_state);
+}
+
+void test_esp32_tick_transitions_from_receiving_to_ready(void) {
+    esp32_init(&esp, &dummy_modem);
+    esp.at_state = ESP32_AT_RECEIVING; // Manually force state
+
+    // Arrange: Mock response availability
+    serial_modem_is_response_available_fake.custom_fake = custom_is_response_available_ok;
+
+    // Act
+    esp32_tick(&esp);
+
+    // Assert
+    TEST_ASSERT_EQUAL(1, serial_modem_is_response_available_fake.call_count);
+    
+    // Validates successful response reading logic[cite: 7]
+    TEST_ASSERT_EQUAL(ESP32_AT_RESPONSE_READY, esp.at_state);
+    TEST_ASSERT_EQUAL(4, esp.response_length);
+    TEST_ASSERT_EQUAL(ESP32_STATUS_OK, esp.response_status);
+}
+
+void test_esp32_tick_stays_at_receiveing_if_response_not_available() {
+    esp32_init(&esp, &dummy_modem);
+
+    esp.at_state = ESP32_AT_RECEIVING;
+    serial_modem_is_response_available_fake.return_val = false;
+
+    esp32_tick(&esp);
+
+    TEST_ASSERT_EQUAL(1, serial_modem_is_response_available_fake.call_count);
+    TEST_ASSERT_EQUAL(ESP32_AT_RECEIVING, esp.at_state);
+}
+
+void test_esp32_clear_at_response_resets_state(void) {
+    esp32_init(&esp, &dummy_modem);
+    
+    // Arrange: Manually populate the response state
+    esp.at_state = ESP32_AT_RESPONSE_READY;
+    esp.response_length = 10;
+    esp.response_status = ESP32_STATUS_OK;
+
+    // Act
+    esp32_clear_at_response(&esp);
+
+    // Assert
+    // Validates that clearing the response completely resets the AT state machine[cite: 7]
+    TEST_ASSERT_EQUAL(0, esp.response_length);
+    TEST_ASSERT_EQUAL(ESP32_STATUS_UNAVAILABLE, esp.response_status);
+    TEST_ASSERT_EQUAL(ESP32_AT_IDLE, esp.at_state);
+}
+
 
 int main() {
     UNITY_BEGIN();
 
-    RUN_TEST(esp32_init_fails_on_null_esp);
+    RUN_TEST(test_esp32_init_validates_null_pointers);
+    RUN_TEST(test_esp32_init_sets_initial_state);
+
+    RUN_TEST(test_esp32_send_at_command_validates_input);
+    RUN_TEST(test_esp32_send_at_command_success);
+    RUN_TEST(test_esp32_send_at_command_returns_invalid_state);
+    RUN_TEST(test_esp32_send_at_command_resets_response_data);
+    RUN_TEST(test_esp32_send_at_command_returns_pending_when_modem_busy);
+
+    RUN_TEST(test_esp32_tick_stays_at_sending_if_send_pending);
+    RUN_TEST(test_esp32_tick_transitions_from_sending_to_receiving);
+    RUN_TEST(test_esp32_tick_transitions_from_sending_to_idle);
+    RUN_TEST(test_esp32_tick_transitions_from_receiving_to_ready);
+    RUN_TEST(test_esp32_tick_stays_at_receiveing_if_response_not_available);
+
+    RUN_TEST(test_esp32_clear_at_response_resets_state);
 
     return UNITY_END();
 }
