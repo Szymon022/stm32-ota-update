@@ -238,6 +238,48 @@ void test_esp32_clear_at_response_resets_state(void) {
     TEST_ASSERT_EQUAL(ESP32_AT_IDLE, esp.at_state);
 }
 
+void test_esp32_clear_at_response_does_nothing_if_state_invalid() {
+    esp32_init(&esp, &dummy_modem);
+
+    esp.state = ESP32_STATE_ERROR;
+    esp.at_state = ESP32_AT_IDLE;
+    esp.response_length = 5;
+    esp.response_status = ESP32_STATUS_OK;
+
+    esp32_clear_at_response(&esp);
+
+    TEST_ASSERT_EQUAL(ESP32_STATE_ERROR, esp.state);
+    TEST_ASSERT_EQUAL(ESP32_AT_IDLE, esp.at_state);
+    TEST_ASSERT_EQUAL_UINT16(5, esp.response_length);
+    TEST_ASSERT_EQUAL(ESP32_STATUS_OK, esp.response_status);
+}
+
+void test_esp32_clear_at_response_does_nothing_if_response_not_available() {
+    esp32_init(&esp, &dummy_modem);
+
+    esp.state = ESP32_STATE_AT;
+    esp.at_state = ESP32_AT_RECEIVING;
+    esp.response_length = 5;
+    esp.response_status = ESP32_STATUS_OK;
+
+    esp32_clear_at_response(&esp);
+
+    TEST_ASSERT_EQUAL(ESP32_STATE_AT, esp.state);
+    TEST_ASSERT_EQUAL(ESP32_AT_RECEIVING, esp.at_state);
+    TEST_ASSERT_EQUAL_UINT16(5, esp.response_length);
+    TEST_ASSERT_EQUAL(ESP32_STATUS_OK, esp.response_status);
+}
+
+void test_esp32_status_str_return_correct_string() {
+    TEST_ASSERT_EQUAL_STRING("ESP32_STATUS_OK", esp32_status_str(ESP32_STATUS_OK));
+    TEST_ASSERT_EQUAL_STRING("ESP32_STATUS_ERROR", esp32_status_str(ESP32_STATUS_ERROR));
+    TEST_ASSERT_EQUAL_STRING("ESP32_STATUS_TIMEOUT", esp32_status_str(ESP32_STATUS_TIMEOUT));
+    TEST_ASSERT_EQUAL_STRING("ESP32_STATUS_OVERFLOW", esp32_status_str(ESP32_STATUS_OVERFLOW));
+    TEST_ASSERT_EQUAL_STRING("ESP32_STATUS_PENDING", esp32_status_str(ESP32_STATUS_PENDING));
+    TEST_ASSERT_EQUAL_STRING("ESP32_STATUS_UNAVAILABLE", esp32_status_str(ESP32_STATUS_UNAVAILABLE));
+    TEST_ASSERT_EQUAL_STRING("ESP32_STATUS_INVALID_ARG", esp32_status_str(ESP32_STATUS_INVALID_ARG));
+    TEST_ASSERT_EQUAL_STRING("ESP32_STATUS_INVALID_STATE", esp32_status_str(ESP32_STATUS_INVALID_STATE));
+}
 
 int main() {
     UNITY_BEGIN();
@@ -258,6 +300,10 @@ int main() {
     RUN_TEST(test_esp32_tick_stays_at_receiveing_if_response_not_available);
 
     RUN_TEST(test_esp32_clear_at_response_resets_state);
+    RUN_TEST(test_esp32_clear_at_response_does_nothing_if_state_invalid);
+    RUN_TEST(test_esp32_clear_at_response_does_nothing_if_response_not_available);
+
+    RUN_TEST(test_esp32_status_str_return_correct_string);
 
     return UNITY_END();
 }
