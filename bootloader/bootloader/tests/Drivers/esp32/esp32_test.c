@@ -135,6 +135,73 @@ void test_esp32_send_at_command_returns_pending_when_modem_busy(void) {
     TEST_ASSERT_EQUAL(ESP32_AT_IDLE, esp.at_state); // State should not transition
 }
 
+void test_esp32_send_binary_validates_input() {
+    esp32_init(&esp, &dummy_modem);
+
+    Esp32Status status;
+    uint8_t *payload = "cafebabe";
+
+    status = esp32_send_binary(NULL, payload, 8);
+    TEST_ASSERT_EQUAL(ESP32_STATUS_INVALID_ARG, status);
+
+    status = esp32_send_binary(&esp, NULL, 8);
+    TEST_ASSERT_EQUAL(ESP32_STATUS_INVALID_ARG, status);
+
+    status = esp32_send_binary(&esp, payload, 0);
+    TEST_ASSERT_EQUAL(ESP32_STATUS_INVALID_ARG, status);
+
+    esp.modem = NULL;
+    status = esp32_send_binary(&esp, payload, 8);
+    TEST_ASSERT_EQUAL(ESP32_STATUS_INVALID_ARG, status);
+}
+
+void test_esp32_send_binary_validates_state() {
+    esp32_init(&esp, &dummy_modem);
+    esp.state = ESP32_STATE_ERROR;
+
+    Esp32Status status;
+
+    status = esp32_send_binary(&esp, "cafebabe", 8);
+    TEST_ASSERT_EQUAL(ESP32_STATUS_INVALID_STATE, status);
+}
+
+void test_esp32_send_binary_sets_bin_payload_if_send_scheduled() {
+    esp32_init(&esp, &dummy_modem);
+
+    uint8_t *payload = "cafebabe";
+    serial_modem_send_fake.return_val = SERIAL_MODEM_TASK_STARTED;
+
+    Esp32Status status = esp32_send_binary(&esp, payload, 8);
+
+    TEST_ASSERT_EQUAL(ESP32_AT_INIT_BIN_SEND, esp.at_state);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY("cafebabe", esp.bin_payload, 8);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY("AT+CIPSEND=8\r\n", esp.cip_send_buffer, 14);
+    TEST_ASSERT_EQUAL_UINT16(8, esp.bin_payload_length);
+    TEST_ASSERT_EQUAL(ESP32_STATUS_OK, status);
+}
+
+void test_esp32_send_binary_returns_pending_if_modem_busy() {
+    esp32_init(&esp, &dummy_modem);
+
+    serial_modem_send_fake.return_val = SERIAL_MODEM_TASK_BUSY;
+    uint8_t *payload = "cafebabe";
+
+    Esp32Status status = esp32_send_binary(&esp, payload, 8);
+
+    TEST_ASSERT_EQUAL(ESP32_STATUS_PENDING, status);
+}
+
+void test_esp32_send_binary_returns_invalid_arg_if_modem_rejected_send() {
+    esp32_init(&esp, &dummy_modem);
+
+    serial_modem_send_fake.return_val = SERIAL_MODEM_TASK_REJECTED;
+    uint8_t *payload = "cafebabe";
+
+    Esp32Status status = esp32_send_binary(&esp, payload, 8);
+
+    TEST_ASSERT_EQUAL(ESP32_STATUS_INVALID_ARG, status);
+}
+
 void test_esp32_tick_stays_at_sending_if_send_pending() {
     esp32_init(&esp, &dummy_modem);
     esp.at_state = ESP32_AT_SENDING;
@@ -360,6 +427,12 @@ int main() {
     RUN_TEST(test_esp32_send_at_command_returns_invalid_state);
     RUN_TEST(test_esp32_send_at_command_resets_response_data);
     RUN_TEST(test_esp32_send_at_command_returns_pending_when_modem_busy);
+
+    RUN_TEST(test_esp32_send_binary_validates_input);
+    RUN_TEST(test_esp32_send_binary_validates_state);
+    RUN_TEST(test_esp32_send_binary_sets_bin_payload_if_send_scheduled);
+    RUN_TEST(test_esp32_send_binary_returns_pending_if_modem_busy);
+    RUN_TEST(test_esp32_send_binary_returns_invalid_arg_if_modem_rejected_send);
 
     RUN_TEST(test_esp32_tick_stays_at_sending_if_send_pending);
     RUN_TEST(test_esp32_tick_transitions_from_sending_to_receiving);

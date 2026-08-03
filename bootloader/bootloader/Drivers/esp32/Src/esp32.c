@@ -379,7 +379,7 @@ Esp32Status esp32_send_binary(Esp32 *esp32, uint8_t *payload, uint16_t length) {
     esp32->bin_payload = NULL;
     esp32->bin_payload_length = 0;
 
-    uint8_t cmd_length = snprintf((char *)esp32->cip_send_buffer, sizeof(esp32->cip_send_buffer), "AT+CIPSEND=%d\r\n", length);
+    int16_t cmd_length = snprintf((char *)esp32->cip_send_buffer, sizeof(esp32->cip_send_buffer), "AT+CIPSEND=%d\r\n", length);
 
     if(cmd_length < 0) {
         return ESP32_STATUS_INVALID_ARG;
