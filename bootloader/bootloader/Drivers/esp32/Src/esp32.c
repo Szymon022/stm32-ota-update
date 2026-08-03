@@ -418,10 +418,8 @@ Esp32Status esp32_receive_at_response(
         *response = esp32->response_buffer;
         *length = esp32->response_length;
         return esp32->response_status;
-    } else if(esp32->at_state == ESP32_AT_SENDING || esp32->at_state == ESP32_AT_RECEIVING) {
-        return ESP32_STATUS_PENDING;
     } else {
-        return ESP32_STATUS_UNAVAILABLE;
+        return ESP32_STATUS_PENDING;
     }
 }
 

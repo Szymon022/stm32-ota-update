@@ -208,6 +208,74 @@ void test_esp32_tick_transitions_from_receiving_to_ready(void) {
     TEST_ASSERT_EQUAL(ESP32_STATUS_OK, esp.response_status);
 }
 
+void test_esp32_receive_at_response_validates_input() {
+    esp32_init(&esp, &dummy_modem);
+
+    uint8_t *response = NULL;
+    uint16_t length;
+
+    Esp32Status status = esp32_receive_at_response(NULL, &response, &length);
+    TEST_ASSERT_EQUAL(ESP32_STATUS_INVALID_ARG, status);
+
+    status = esp32_receive_at_response(&esp, NULL, &length);
+    TEST_ASSERT_EQUAL(ESP32_STATUS_INVALID_ARG, status);
+
+    status = esp32_receive_at_response(&esp, &response, NULL);
+    TEST_ASSERT_EQUAL(ESP32_STATUS_INVALID_ARG, status);
+
+    esp.modem = NULL;
+    status = esp32_receive_at_response(&esp, &response, &length);
+    TEST_ASSERT_EQUAL(ESP32_STATUS_INVALID_ARG, status);
+
+    esp32_init(&esp, &dummy_modem);
+    status = esp32_receive_at_response(&esp, &response, &length);
+
+    TEST_ASSERT_NOT_EQUAL(ESP32_STATUS_INVALID_ARG, status);
+}
+
+void test_esp32_receive_at_response_validates_state() {
+    esp32_init(&esp, &dummy_modem);
+    esp.state = ESP32_STATE_ERROR;
+
+    uint8_t *response = NULL;
+    uint16_t length;
+
+    Esp32Status status = esp32_receive_at_response(&esp, &response, &length);
+
+    TEST_ASSERT_EQUAL(ESP32_STATUS_INVALID_STATE, status);
+}
+
+void test_esp32_receive_at_response_returns_response_if_response_ready() {
+    esp32_init(&esp, &dummy_modem);
+    memcpy(esp.response_buffer, "OK\r\n", 5);
+    esp.at_state = ESP32_AT_RESPONSE_READY;
+    esp.response_length = 4;
+    esp.response_status = ESP32_STATUS_OK;
+
+    uint8_t *response = NULL;
+    uint16_t length;
+
+    Esp32Status status = esp32_receive_at_response(&esp, &response, &length);
+
+    TEST_ASSERT_EQUAL(ESP32_STATUS_OK, status);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY("OK\r\n", response, 4);
+    TEST_ASSERT_EQUAL_UINT8(4, length);
+}
+
+void test_esp32_receive_at_response_returns_status_pending() {
+    esp32_init(&esp, &dummy_modem);
+    esp.at_state = ESP32_AT_SENDING;
+
+    uint8_t *response = NULL;
+    uint16_t length = 0;
+
+    Esp32Status status = esp32_receive_at_response(&esp, &response, &length);
+
+    TEST_ASSERT_EQUAL(ESP32_STATUS_PENDING, status);
+    TEST_ASSERT_EQUAL_PTR(NULL, response);
+    TEST_ASSERT_EQUAL_UINT8(0, length);
+}
+
 void test_esp32_tick_stays_at_receiveing_if_response_not_available() {
     esp32_init(&esp, &dummy_modem);
 
@@ -298,6 +366,11 @@ int main() {
     RUN_TEST(test_esp32_tick_transitions_from_sending_to_idle);
     RUN_TEST(test_esp32_tick_transitions_from_receiving_to_ready);
     RUN_TEST(test_esp32_tick_stays_at_receiveing_if_response_not_available);
+
+    RUN_TEST(test_esp32_receive_at_response_validates_input);
+    RUN_TEST(test_esp32_receive_at_response_validates_state);
+    RUN_TEST(test_esp32_receive_at_response_returns_response_if_response_ready);
+    RUN_TEST(test_esp32_receive_at_response_returns_status_pending);
 
     RUN_TEST(test_esp32_clear_at_response_resets_state);
     RUN_TEST(test_esp32_clear_at_response_does_nothing_if_state_invalid);
