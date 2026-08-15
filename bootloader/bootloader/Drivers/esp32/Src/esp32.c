@@ -404,7 +404,7 @@ Esp32Status esp32_receive_at_response(
     uint8_t **response,
     uint16_t *length
 ) {
-    if(esp32 == NULL || esp32->modem == NULL || response == NULL || length == NULL) {
+    if(esp32 == NULL || esp32->modem == NULL) {
         return ESP32_STATUS_INVALID_ARG;
     }
 
@@ -415,8 +415,10 @@ Esp32Status esp32_receive_at_response(
     *length = 0;
 
     if(esp32->at_state == ESP32_AT_RESPONSE_READY) {
-        *response = esp32->response_buffer;
-        *length = esp32->response_length;
+        if(response && length) {
+            *response = esp32->response_buffer;
+            *length = esp32->response_length;
+        }
         return esp32->response_status;
     } else {
         return ESP32_STATUS_PENDING;

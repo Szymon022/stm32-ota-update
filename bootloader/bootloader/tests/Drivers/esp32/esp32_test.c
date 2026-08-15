@@ -284,12 +284,6 @@ void test_esp32_receive_at_response_validates_input() {
     Esp32Status status = esp32_receive_at_response(NULL, &response, &length);
     TEST_ASSERT_EQUAL(ESP32_STATUS_INVALID_ARG, status);
 
-    status = esp32_receive_at_response(&esp, NULL, &length);
-    TEST_ASSERT_EQUAL(ESP32_STATUS_INVALID_ARG, status);
-
-    status = esp32_receive_at_response(&esp, &response, NULL);
-    TEST_ASSERT_EQUAL(ESP32_STATUS_INVALID_ARG, status);
-
     esp.modem = NULL;
     status = esp32_receive_at_response(&esp, &response, &length);
     TEST_ASSERT_EQUAL(ESP32_STATUS_INVALID_ARG, status);
