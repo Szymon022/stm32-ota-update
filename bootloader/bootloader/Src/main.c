@@ -496,16 +496,9 @@ void Error_Handler(void)
   /* USER CODE BEGIN Error_Handler_Debug */
   /* User can add his own implementation to report the HAL error return state */
   __disable_irq();
-  uint16_t prev_time = HAL_GetTick();
+  HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, GPIO_PIN_SET);
   while (1)
   {
-    uint16_t current_time = HAL_GetTick();
-
-    if(current_time - prev_time > 200) {
-      HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
-      current_time = prev_time;
-    }
-    
   }
   /* USER CODE END Error_Handler_Debug */
 }
