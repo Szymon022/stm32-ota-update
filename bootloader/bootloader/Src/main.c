@@ -25,6 +25,7 @@
 #include "uart.h"
 #include "serial_modem.h"
 #include "esp32.h"
+#include "esp32_init.h"
 #include <stdio.h>
 /* USER CODE END Includes */
 
@@ -74,6 +75,28 @@ static void MX_USART3_UART_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+
+bool connect_esp32(Esp32 *esp) {
+  if(!esp) return false;
+
+  EspInit init_struct = (EspInit) {
+    .esp = esp,
+    .host = "x",
+    .port = "x",
+    .wifi_ssid = "x",
+    .wifi_passwd = "x"
+  };
+
+  while(1) {
+    esp_init_tick(&init_struct);
+    if(esp_is_initialized(&init_struct)) {
+      return true;
+    } else if(esp_is_init_error(&init_struct)) {
+      return false;
+    } 
+  }
+  return false;
+}
 
 /* USER CODE END 0 */
 
@@ -156,8 +179,13 @@ int main(void)
 
   UART_WRITE_LITERAL(&lenovo_uart, "HELLO LENOVO!\r\n");
 
+  if(!connect_esp32(&esp32)) {
+    Error_Handler();
+  }
+  UART_WRITE_LITERAL(&lenovo_uart, "Connected to tcp\r\n");
 
-  uint8_t command[] = "AT+CWAUTOCONN?\r\n";
+
+  uint8_t command[] = "AT+CIPSTATE?\r\n";
   // bootloader();
 
   uint32_t prev_time = HAL_GetTick();

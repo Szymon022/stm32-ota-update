@@ -95,6 +95,7 @@ Drivers/esp32/Src/esp32_parsers.c \
 Drivers/uart/Src/serial_modem.c \
 Drivers/uart/Src/uart.c \
 Src/bootloader.c \
+Src/esp32_init.c \
 Src/main.c \
 Src/stm32f4xx_hal_msp.c \
 Src/stm32f4xx_it.c \
