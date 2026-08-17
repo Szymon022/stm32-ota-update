@@ -31,7 +31,7 @@ static bool parse_prompt_status(const uint8_t *data, const uint16_t length, Seri
 
     if(strstr(heystack,  "ERROR\r\n") != NULL) {
         status = SERIAL_MODEM_RESPONSE_ERROR;
-    } else if(strstr(heystack,  ">\r\n") != NULL) {
+    } else if(strstr(heystack,  ">") != NULL) {
         status = SERIAL_MODEM_RESPONSE_OK;
     } else {
         status = SERIAL_MODEM_RESPONSE_PENDING;
@@ -297,7 +297,6 @@ static void handle_at_state(Esp32 *esp32) {
             }
             
             break;
-            break;
         }
 
         case ESP32_AT_RECEIVING_BIN:
@@ -376,8 +375,8 @@ Esp32Status esp32_send_binary(Esp32 *esp32, uint8_t *payload, uint16_t length) {
 
     esp32->response_length = 0;
     esp32->response_status = ESP32_STATUS_PENDING;
-    esp32->bin_payload = NULL;
-    esp32->bin_payload_length = 0;
+    esp32->bin_payload = payload;
+    esp32->bin_payload_length = length;
 
     int16_t cmd_length = snprintf((char *)esp32->cip_send_buffer, sizeof(esp32->cip_send_buffer), "AT+CIPSEND=%d\r\n", length);
 

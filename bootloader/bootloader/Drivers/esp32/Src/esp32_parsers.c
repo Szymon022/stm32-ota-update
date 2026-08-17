@@ -5,12 +5,23 @@ bool parse_ipd_message(const uint8_t *data, const uint16_t length, uint8_t **out
     // minimal valid message: +IPD,1:x - length>=8
     if(data == NULL || length < 8) return false;
 
-    if(memcmp(data, "+IPD,", 5) != 0) {
+    // +IPD, can be prepended with random bytes
+    uint16_t ipd_start_idx = 0;
+    bool ipd_found = false;
+    for(uint16_t i = 0; i <= length - 5; i++) {
+        if(memcmp(&data[i], "+IPD,", 5) == 0) {
+            ipd_start_idx = i;
+            ipd_found = true;
+            break;
+        }
+    }
+
+    if(!ipd_found) {
         return false;
     }
 
     uint16_t parsed_length = 0;
-    uint16_t i = 5;
+    uint16_t i = ipd_start_idx + 5;
     while(i < length && data[i] != ':') {
         if(data[i] >= '0' && data[i] <= '9') {
             parsed_length = (parsed_length * 10) + (data[i] - '0');

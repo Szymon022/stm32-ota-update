@@ -57,6 +57,16 @@ void parse_ipd_message_returns_true_if_multiple_bytes_present() {
     TEST_ASSERT_TRUE(parse_ipd_message(data, sizeof(data) - 1, NULL, NULL));
 }
 
+void parse_ipd_message_returns_true_if_ipd_message_prepended_by_random_bytes() {
+    uint8_t data[] = "\r\nadsfdfa+IPD,5:12345";
+    TEST_ASSERT_TRUE(parse_ipd_message(data, sizeof(data) - 1, NULL, NULL));
+}
+
+void parse_ipd_message_returns_false_if_ipd_message_prepended_by_random_bytes_and_invalid_head() {
+    uint8_t data[] = "\r\nadsfdfa+IPD5:12345";
+    TEST_ASSERT_FALSE(parse_ipd_message(data, sizeof(data) - 1, NULL, NULL));
+}
+
 void parse_ipd_message_returns_true_if_single_bytes_present() {
     uint8_t data[] = "+IPD,1:a";
     TEST_ASSERT_TRUE(parse_ipd_message(data, sizeof(data) - 1, NULL, NULL));
@@ -95,6 +105,8 @@ int main() {
     RUN_TEST(parse_ipd_message_returns_false_if_not_enough_bytes_after_colon);
     RUN_TEST(parse_ipd_message_returns_false_if_bytes_amount_more_then_length);
     RUN_TEST(parse_ipd_message_returns_true_if_multiple_bytes_present);
+    RUN_TEST(parse_ipd_message_returns_true_if_ipd_message_prepended_by_random_bytes);
+    RUN_TEST(parse_ipd_message_returns_false_if_ipd_message_prepended_by_random_bytes_and_invalid_head);
     RUN_TEST(parse_ipd_message_returns_true_if_single_bytes_present);
     RUN_TEST(parse_ipd_message_returns_parsed_length);
     RUN_TEST(parse_ipd_message_returns_parsed_bytes);
