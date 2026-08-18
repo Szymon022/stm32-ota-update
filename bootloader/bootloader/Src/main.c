@@ -27,6 +27,7 @@
 #include "esp32.h"
 #include "esp32_init.h"
 #include <stdio.h>
+#include "secrets.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -85,10 +86,10 @@ bool connect_esp32(Esp32 *esp) {
 
   EspInit init_struct = (EspInit) {
     .esp = esp,
-    .host = "x",
-    .port = "x",
-    .wifi_ssid = "x",
-    .wifi_passwd = "x"
+    .host = OTA_SERVER_IP,
+    .port = OTA_SERVER_PORT,
+    .wifi_ssid = WIFI_NAME,
+    .wifi_passwd = WIFI_PASSWORD
   };
 
   while(1) {
