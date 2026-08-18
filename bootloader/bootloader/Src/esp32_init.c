@@ -4,12 +4,14 @@
 #define AT_WIFI_CONNECT(ssid, passwd) "AT+CWJAP=\"%s\",\"%s\"\r\n", (ssid), (passwd)
 #define AT_TCP_CONNECT(ip, port) "AT+CIPSTART=\"TCP\",\"%s\",%s\r\n", (ip), (port)
 
+#define MAX_CMD_LENGTH 256
+static char cmd[MAX_CMD_LENGTH];
+
 static bool esp_connect_wifi(EspInit *init, const char *ssid, const char *passwd) {
     if(!init || !init->esp) return false;
     if(!ssid || !passwd) return false;
 
-    char cmd[256];
-    snprintf(cmd, sizeof(cmd), AT_WIFI_CONNECT(ssid, passwd));
+    snprintf(cmd, MAX_CMD_LENGTH, AT_WIFI_CONNECT(ssid, passwd));
 
     Esp32Status status = esp32_send_at_command(init->esp, (uint8_t *)cmd, strlen(cmd));
 
@@ -27,8 +29,7 @@ static bool esp_connect_tcp(EspInit *init, const char *host, const char *port) {
     if(!init || !init->esp) return false;
     if(!host || !port) return false;
 
-    char cmd[256];
-    snprintf(cmd, sizeof(cmd), AT_TCP_CONNECT(host, port));
+    snprintf(cmd, MAX_CMD_LENGTH, AT_TCP_CONNECT(host, port));
 
     Esp32Status status = esp32_send_at_command(init->esp, (uint8_t *)cmd, strlen(cmd));
 
@@ -81,7 +82,7 @@ void esp_init_tick(EspInit *init) {
             if(init->state == ESP_INIT_ERROR) {
                 break;
             }
-            init->state = ESP_INITIALIZED;
+            init->state = ESP_TCP_CONNECTING;
             break;
         }
 

@@ -4,6 +4,7 @@ CC_FLAGS = -Wall
 LIBS_DIR = ../../../libs
 DRIVERS_DIR = ../Drivers
 SHARED_DIR = ../../../shared
+SRC_DIR = ../Src
 
 INCLUDES = $(LIBS_DIR)/unity \
 			$(LIBS_DIR)/fff \
@@ -24,6 +25,7 @@ OUTPUT_DIR = ../build/tests
 
 all: clean unit_tests
 
+###### esp32_parsers.c tests #####
 ESP32_PARSERS_TEST_SOURCES = ./Drivers/esp32/esp32_parsers_test.c \
 						$(DRIVERS_DIR)/esp32/Src/esp32_parsers.c
 
@@ -34,6 +36,7 @@ $(ESP32_PARSERS_BIN): $(ESP32_PARSERS_TEST_SOURCES) $(INCLUDES)
 
 
 
+##### esp32.c tests #####
 ESP32_TEST_SOURCES = ./Drivers/esp32/esp32_test.c \
 						$(DRIVERS_DIR)/esp32/Src/esp32.c \
 						$(DRIVERS_DIR)/esp32/Src/esp32_parsers.c
@@ -43,12 +46,23 @@ $(ESP32_BIN): $(ESP32_TEST_SOURCES) $(INCLUDES)
 	mkdir -p $(OUTPUT_DIR)
 	$(CC) $(CC_FLAGS) $(INCLUDE_FLAGS) $(TEST_SOURCES) $(ESP32_TEST_SOURCES) -o $@
 
+##### esp32_init.c tests #####
+ESP32_INIT_TEST_SOURCES = ./esp32_init_test.c \
+						$(SRC_DIR)/esp32_init.c
+
+ESP32_INIT_BIN = $(OUTPUT_DIR)/esp32_init_test
+$(ESP32_INIT_BIN): $(ESP32_INIT_TEST_SOURCES) $(INCLUDES)
+	mkdir -p $(OUTPUT_DIR)
+	$(CC) $(CC_FLAGS) $(INCLUDE_FLAGS) $(TEST_SOURCES) $(ESP32_INIT_TEST_SOURCES) -o $@
+
 TEST_TARGETS = $(ESP32_PARSERS_BIN) \
-				$(ESP32_BIN)
+				$(ESP32_BIN) \
+				$(ESP32_INIT_BIN)
 
 unit_tests: $(TEST_TARGETS)
 	@./$(ESP32_PARSERS_BIN)
 	@./$(ESP32_BIN)
+	@./$(ESP32_INIT_BIN)
 
 clean:
 	rm -rf $(OUTPUT_DIR)
