@@ -73,6 +73,7 @@ excludes:
   - "**/example/**"
   - "**_template.*"
   - "../../shared/tests/**"
+  - "tests/**"
 
 
 # Include directories (directories containing .h or .hpp files)
@@ -85,7 +86,9 @@ includeDirectories:
   - Core/Src/**
   - Core/Lib/**
   - Drivers/esp32/**
+  - Drivers/uart/Inc
   - ../../libs/unity/*
+  - ../../libs/fff/*
   - ../../shared/**
 
 
@@ -99,6 +102,7 @@ sourceFiles:
   - Core/Src/**
   - Core/Lib/**
   - ../../shared/**
+  - Drivers/uart/**
   - Drivers/esp32/**
 
 

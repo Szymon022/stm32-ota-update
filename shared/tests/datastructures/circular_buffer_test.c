@@ -6,11 +6,14 @@ uint8_t buffer[BUFFER_SIZE];
 
 CircBuffer sut;
 
-void setUp(void) {
+extern void (*suite_setUp)(void);
+extern void (*suite_tearDown)(void);
+
+void circular_buffer_set_up(void) {
     circ_buffer_init(&sut, buffer, BUFFER_SIZE);
 }
 
-void tearDown(void) {
+void circular_buffer_tear_down(void) {
 }
 
 void init() {
@@ -119,8 +122,9 @@ void wraps_around_after_last_index(void) {
     TEST_ASSERT(sut.read_idx == 0);
 }
 
-int main() {
-    UNITY_BEGIN();
+void run_circular_buffer_test() {
+    suite_setUp = circular_buffer_set_up;
+    suite_tearDown = circular_buffer_tear_down;
 
     RUN_TEST(init);
     RUN_TEST(init_null_buffer);
@@ -139,5 +143,6 @@ int main() {
 
     RUN_TEST(wraps_around_after_last_index);
 
-    return UNITY_END();
+    suite_setUp = NULL;
+    suite_tearDown = NULL;
 }

@@ -1,6 +1,5 @@
 #include "uart.h"
 
-
 #define MAX_REGISTERED_UARTS 2
 static uint8_t registered_uarts = 0;
 static Uart *uart_registry[MAX_REGISTERED_UARTS] = {NULL};
@@ -90,7 +89,7 @@ bool uart_init(Uart *uart, UART_HandleTypeDef *uart_handle, uint8_t *tx_buffer, 
     }
 
     uart->tx_buffer = circ_tx_buffer;
-    uart->uart_handle = uart_handle;
+    uart->uart_handle = (void *)uart_handle;
     uart->is_transferring = false;
     uart->is_rx_enabled = false;
 

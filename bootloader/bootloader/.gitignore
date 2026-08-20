@@ -17,3 +17,6 @@
 
 # --- CubeMX Metadata ---
 mx.scratch
+
+# --- Secrets
+Inc/secrets.h

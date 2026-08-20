@@ -22,9 +22,12 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "bootloader.h"
+#include "uart.h"
 #include "serial_modem.h"
 #include "esp32.h"
+#include "esp32_init.h"
 #include <stdio.h>
+#include "secrets.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -34,6 +37,12 @@ typedef enum {
   APP_TIMER,
   APP_ESP32_SENDING_AT_COMMAND,
   APP_ESP32_RECEIVEING_AT_RESPONSE,
+
+  APP_ESP32_SEND_BINARY,
+  APP_ESP32_RECEIVE_BINARY_RESPONSE,
+
+  APP_ESP32_DISABLE_AUTOCONNECT,
+  APP_ESP32_DISABLING_AUTOCONNECT,
   APP_LENOVO_SENDING_MESSAGE
 } AppState;
 
@@ -71,6 +80,28 @@ static void MX_USART3_UART_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+
+bool connect_esp32(Esp32 *esp) {
+  if(!esp) return false;
+
+  EspInit init_struct = (EspInit) {
+    .esp = esp,
+    .host = OTA_SERVER_IP,
+    .port = OTA_SERVER_PORT,
+    .wifi_ssid = WIFI_NAME,
+    .wifi_passwd = WIFI_PASSWORD
+  };
+
+  while(1) {
+    esp_init_tick(&init_struct);
+    if(esp_is_initialized(&init_struct)) {
+      return true;
+    } else if(esp_is_init_error(&init_struct)) {
+      return false;
+    } 
+  }
+  return false;
+}
 
 /* USER CODE END 0 */
 
@@ -153,23 +184,69 @@ int main(void)
 
   UART_WRITE_LITERAL(&lenovo_uart, "HELLO LENOVO!\r\n");
 
+  if(!connect_esp32(&esp32)) {
+    Error_Handler();
+  }
+  UART_WRITE_LITERAL(&lenovo_uart, "Connected to tcp\r\n");
 
-  uint8_t command[] = "AT+GMR\r\n";
+
+  uint8_t command[] = "AT+CIPDINFO?\r\n";
   // bootloader();
 
   uint32_t prev_time = HAL_GetTick();
   uint8_t debug[256];
 
-  AppState app_state = APP_TIMER;
+  AppState app_state = APP_ESP32_DISABLE_AUTOCONNECT;
+  uint32_t last_send = prev_time;
+
+  uint8_t *bin_response;
+  uint16_t bin_response_len;
+
   while (1)
   {
     uint32_t current_time = HAL_GetTick();
 
     switch(app_state) {
+      case APP_ESP32_DISABLE_AUTOCONNECT:
+      {
+        char cmd[] = "AT+CIPDINFO?\r\n";
+
+        Esp32Status status = esp32_send_at_command(&esp32, (uint8_t *)cmd, strlen(cmd));
+
+        if(status == ESP32_STATUS_OK) {
+          app_state = APP_ESP32_DISABLING_AUTOCONNECT;
+          break;
+        } else if(status != ESP32_STATUS_PENDING) {
+          Error_Handler();
+        }
+        break;
+      }
+
+      case APP_ESP32_DISABLING_AUTOCONNECT:
+      {
+        if(current_time - last_send > 200) {
+          UART_WRITE_LITERAL(&lenovo_uart, "Disabling autoconnect\r\n");
+          last_send = current_time;
+        }
+        Esp32Status status = esp32_receive_at_response(&esp32, NULL, NULL);
+        if(status == ESP32_STATUS_PENDING) {
+          break;
+        } else if(status == ESP32_STATUS_OK) {
+          app_state = APP_TIMER;
+          break;
+        } else if(status == ESP32_STATUS_ERROR) {
+          app_state = APP_TIMER;
+          break;
+        } else {
+          Error_Handler();
+        }
+        break;
+      }
+      
     case APP_TIMER:
-      if(current_time - prev_time > 1000) {
+      if(current_time - prev_time > 2000) {
           prev_time = current_time;
-          app_state = APP_ESP32_SENDING_AT_COMMAND;
+          app_state = APP_ESP32_SEND_BINARY;
       }
       break;
 
@@ -207,6 +284,40 @@ int main(void)
       esp32_clear_at_response(&esp32);
 
       break;
+    
+    case APP_ESP32_SEND_BINARY:
+    {
+      uint8_t cmd[] = "Hello World!";
+      Esp32Status status = esp32_send_binary(&esp32, cmd, sizeof(cmd) - 1);
+      if(status == ESP32_STATUS_OK) {
+        app_state = APP_ESP32_RECEIVE_BINARY_RESPONSE;
+        break;
+      } else if(status == ESP32_STATUS_PENDING) {
+        break;
+      } else {
+        uint16_t debug_length = snprintf((char *)debug, sizeof(debug), "esp32_send_binary: %s\r\n", esp32_status_str(status));
+        uart_write(&lenovo_uart, debug, debug_length);
+        app_state = APP_TIMER;
+      }
+      break;
+    }
+
+    case APP_ESP32_RECEIVE_BINARY_RESPONSE:
+    {
+      Esp32Status status = esp32_receive_at_response(&esp32, &bin_response, &bin_response_len);
+      if(status == ESP32_STATUS_OK) {
+        int debug_length = snprintf((char *)debug, sizeof(debug), "[%s:%d]:%.*s\r\n", esp32_status_str(response_status), bin_response_len, bin_response_len, bin_response);
+        uart_write(&lenovo_uart, debug, debug_length);
+        app_state = APP_TIMER;
+      } else if(status == ESP32_STATUS_PENDING) {
+        break;
+      } else {
+        uint16_t debug_length = snprintf((char *)debug, sizeof(debug), "esp32_receive_binary_response: %s\r\n", esp32_status_str(status));
+        uart_write(&lenovo_uart, debug, debug_length);
+        app_state = APP_TIMER;
+      }
+      break;
+    }
 
     default:
       UART_WRITE_LITERAL(&lenovo_uart, "Unknown app state\r\n");
@@ -386,16 +497,9 @@ void Error_Handler(void)
   /* USER CODE BEGIN Error_Handler_Debug */
   /* User can add his own implementation to report the HAL error return state */
   __disable_irq();
-  uint16_t prev_time = HAL_GetTick();
+  HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, GPIO_PIN_SET);
   while (1)
   {
-    uint16_t current_time = HAL_GetTick();
-
-    if(current_time - prev_time > 100) {
-      HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
-      current_time = prev_time;
-    }
-    
   }
   /* USER CODE END Error_Handler_Debug */
 }
