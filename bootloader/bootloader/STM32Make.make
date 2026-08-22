@@ -97,6 +97,7 @@ Drivers/uart/Src/uart.c \
 Src/bootloader.c \
 Src/esp32_init.c \
 Src/main.c \
+Src/protocol/packet.c \
 Src/stm32f4xx_hal_msp.c \
 Src/stm32f4xx_it.c \
 Src/syscalls.c \
@@ -203,7 +204,8 @@ C_INCLUDES =  \
 -IDrivers/STM32F4xx_HAL_Driver/Inc/Legacy \
 -IDrivers/esp32/Inc \
 -IDrivers/uart/Inc \
--IInc
+-IInc \
+-IInc/protocol
 
 
 
