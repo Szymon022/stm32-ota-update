@@ -15,6 +15,7 @@ INCLUDES = $(LIBS_DIR)/unity \
 			$(DRIVERS_DIR)/CMSIS/Device/ST/STM32F4xx/Include \
 			$(DRIVERS_DIR)/STM32F4xx_HAL_Driver/Inc \
 			$(SHARED_DIR)/datastructures/Inc \
+			../Inc/protocol
 
 TEST_SOURCES = $(LIBS_DIR)/unity/unity.c 
 
@@ -59,10 +60,25 @@ TEST_TARGETS = $(ESP32_PARSERS_BIN) \
 				$(ESP32_BIN) \
 				$(ESP32_INIT_BIN)
 
+##### esp32_init.c tests #####
+PACKET_TEST_SOURCES = ./protocol/packet_test.c \
+						$(SRC_DIR)/protocol/packet.c
+
+PACKET_BIN = $(OUTPUT_DIR)/packet_test
+$(PACKET_BIN): $(PACKET_TEST_SOURCES) $(INCLUDES)
+	mkdir -p $(OUTPUT_DIR)
+	$(CC) $(CC_FLAGS) $(INCLUDE_FLAGS) $(TEST_SOURCES) $(PACKET_TEST_SOURCES) -o $@
+
+TEST_TARGETS = $(ESP32_PARSERS_BIN) \
+				$(ESP32_BIN) \
+				$(ESP32_INIT_BIN) \
+				$(PACKET_BIN)
+
 unit_tests: $(TEST_TARGETS)
 	@./$(ESP32_PARSERS_BIN)
 	@./$(ESP32_BIN)
 	@./$(ESP32_INIT_BIN)
+	@./$(PACKET_BIN)
 
 clean:
 	rm -rf $(OUTPUT_DIR)
