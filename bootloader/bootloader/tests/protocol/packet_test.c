@@ -104,6 +104,109 @@ void GIVEN_packet_bytes_without_data_WHEN_packet_create_called_THEN_correct_pack
     TEST_ASSERT_EQUAL_UINT16(0x1234, packet.crc);
 }
 
+void GIVEN_NULL_packet_WHEN_packet_to_bytes_called_THEN_false_returned() {
+    uint8_t bytes[64];
+    uint16_t actual_length = 0;
+
+    TEST_ASSERT_FALSE(packet_to_bytes(NULL, &bytes, 64, &actual_length));
+}
+
+void GIVEN_NULL_bytes_WHEN_packet_to_bytes_called_THEN_false_returned() {
+    uint8_t data[] = {0xca, 0xfe, 0xba, 0xbe};
+    Packet packet = (Packet) {
+        .type = 0,
+        .length = 4,
+        .data = data,
+        .crc = 0xbabe
+    };
+
+    uint16_t actual_length;
+
+    TEST_ASSERT_FALSE(packet_to_bytes(&packet, NULL, 64, &actual_length));
+}
+
+void GIVEN_NULL_length_WHEN_packet_to_bytes_called_THEN_false_returned() {
+    uint8_t data[] = {0xca, 0xfe, 0xba, 0xbe};
+    Packet packet = (Packet) {
+        .type = 0,
+        .length = 4,
+        .data = data,
+        .crc = 0xbabe
+    };
+
+    uint8_t bytes[64];
+
+    TEST_ASSERT_FALSE(packet_to_bytes(&packet, bytes, 64, NULL));
+}
+
+void GIVEN_max_length_less_than_packet_size_WHEN_packet_to_bytes_called_THEN_false_returned() {
+    uint8_t data[] = {0xca, 0xfe, 0xba, 0xbe};
+    // 1 + 2 + 4 + 2 = 9
+    Packet packet = (Packet) {
+        .type = 0,
+        .length = 4,
+        .data = data,
+        .crc = 0xbabe
+    };
+
+    uint8_t bytes[8];
+    uint16_t actual_length;
+
+    TEST_ASSERT_FALSE(packet_to_bytes(&packet, bytes, 7, &actual_length));
+}
+
+void GIVEN_max_length_greater_or_equal_packet_size_WHEN_packet_to_bytes_called_THEN_true_returned() {
+    uint8_t data[] = {0xca, 0xfe, 0xba, 0xbe};
+    Packet packet = (Packet) {
+        .type = 0,
+        .length = 4,
+        .data = data,
+        .crc = 0xbabe
+    };
+
+    uint8_t expected_bytes[] = {
+        0,
+        // 4 (10) == 0x0004 (16) (little endian)
+        0x04,
+        0x00,
+        // data
+        0xca,
+        0xfe,
+        0xba,
+        0xbe,
+        // crc
+        0xbe,
+        0xba
+    };
+
+    uint8_t bytes[64] = {0};
+    uint16_t actual_length;
+
+    TEST_ASSERT_TRUE(packet_to_bytes(&packet, bytes, 9, &actual_length));
+    TEST_ASSERT_EQUAL_UINT16(9, actual_length);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_bytes, bytes, sizeof(expected_bytes));
+
+    TEST_ASSERT_TRUE(packet_to_bytes(&packet, bytes, sizeof(bytes), &actual_length));
+    TEST_ASSERT_EQUAL_UINT16(9, actual_length);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_bytes, bytes, sizeof(expected_bytes));
+}
+
+void GIVEN_NULL_packet_WHEN_packet_get_size_called_THEN_0_returned() {
+    TEST_ASSERT_EQUAL_UINT16(0, packet_get_size(NULL));
+}
+
+void GIVEN_packet_WHEN_packet_get_size_called_THEN_actual_byte_size_returned() {
+    uint8_t data[] = {0xca, 0xfe, 0xba, 0xbe};
+    Packet packet = (Packet) {
+        .type = 0,
+        .length = 4,
+        .data = data,
+        .crc = 0xbabe
+    };
+
+    TEST_ASSERT_EQUAL_UINT16(9, packet_get_size(&packet));
+}
+
 void GIVEN_NULL_packet_WHEN_packet_get_type_called_THEN_false_returned() {
     PacketType type;
     TEST_ASSERT_FALSE(packet_get_type(NULL, &type));
@@ -158,6 +261,15 @@ int main() {
     RUN_TEST(GIVEN_NULL_bytes_WHEN_packet_create_called_THEN_false_returned);
     RUN_TEST(GIVEN_NULL_packet_create_called_THEN_false_returned);
     RUN_TEST(GIVEN_length_less_than_5_WHEN_packet_create_called_THEN_false_returned);
+
+    RUN_TEST(GIVEN_NULL_bytes_WHEN_packet_to_bytes_called_THEN_false_returned);
+    RUN_TEST(GIVEN_NULL_length_WHEN_packet_to_bytes_called_THEN_false_returned);
+    RUN_TEST(GIVEN_NULL_length_WHEN_packet_to_bytes_called_THEN_false_returned);
+    RUN_TEST(GIVEN_max_length_less_than_packet_size_WHEN_packet_to_bytes_called_THEN_false_returned);
+    RUN_TEST(GIVEN_max_length_greater_or_equal_packet_size_WHEN_packet_to_bytes_called_THEN_true_returned);
+
+    RUN_TEST(GIVEN_NULL_packet_WHEN_packet_get_size_called_THEN_0_returned);
+    RUN_TEST(GIVEN_packet_WHEN_packet_get_size_called_THEN_actual_byte_size_returned);
 
     RUN_TEST(GIVEN_length_different_than_actual_data_length_WHEN_packet_create_called_THEN_false_returned);
     RUN_TEST(GIVEN_valid_packet_bytes_WHEN_packet_create_called_THEN_correct_packet_is_created);
