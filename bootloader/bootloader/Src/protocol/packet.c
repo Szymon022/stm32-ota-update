@@ -11,6 +11,7 @@ bool packet_create(const uint8_t *bytes, const uint16_t length, Packet *packet)
 
     uint8_t header_size = sizeof(packet->type) + sizeof(packet->length);
 
+
     if(length != header_size + data_length + sizeof(packet->crc)) {
         return false;
     }
