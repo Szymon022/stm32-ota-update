@@ -54,6 +54,15 @@ void serial_modem_tick(SerialModem *modem);
 SerialModemTaskStatus serial_modem_send(SerialModem *modem, const uint8_t *cmd, const uint16_t length);
 SerialModemTaskStatus serial_modem_receive(SerialModem *modem, uint8_t *response, const uint16_t length, ResponseStatusParser parser);
 bool serial_modem_is_send_complete(const SerialModem *modem, SerialModemSendStatus *status);
+
+/**
+ * Returns true if response is available. If it is, response_length and status are returned.
+ * status field might be one of the following:
+ *      - SERIAL_MODEM_RESPONSE_TIMEOUT,
+ *      - SERIAL_MODEM_RESPONSE_OVERFLOW,
+ *      - SERIAL_MODEM_RESPONSE_ERROR, 
+ *      - SERIAL_MODEM_RESPONSE_OK
+ */
 bool serial_modem_is_response_available(const SerialModem *modem, uint16_t *response_length, SerialModemResponseStatus *status);
 
 #endif // SERIAL_SERIAL_MODEM_H

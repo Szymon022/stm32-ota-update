@@ -158,7 +158,6 @@ bool serial_modem_is_response_available(const SerialModem *modem, uint16_t *resp
     if(modem == NULL) return false;
     if(modem->state != SERIAL_MODEM_STATE_IDLE) return false;
     if(modem->response_status == SERIAL_MODEM_RESPONSE_PENDING) {
-        *status = modem->response_status;
         return false;
     }
 
