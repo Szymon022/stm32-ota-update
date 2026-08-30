@@ -317,6 +317,7 @@ static void handle_at_state(Esp32 *esp32) {
                     esp32->response_length = response_length;
                 }
                 esp32->response_status = serial_response_to_esp32_status(response_status);
+                esp32->at_state = ESP32_AT_IDLE;
 
                 break;
             }

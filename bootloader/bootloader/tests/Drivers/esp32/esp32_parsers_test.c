@@ -13,7 +13,7 @@ void parse_ipd_message_returns_false_if_data_null() {
 }
 
 void parse_ipd_message_returns_false_if_length_less_than_8() {
-    uint8_t *data = "1234";
+    uint8_t data[] = "1234";
     TEST_ASSERT_FALSE(parse_ipd_message(data, 4, NULL, NULL));
 }
 

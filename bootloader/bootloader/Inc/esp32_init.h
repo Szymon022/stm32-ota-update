@@ -8,8 +8,6 @@
 typedef enum {
     ESP_CREATED = 0,
     ESP_WIFI_CONNECTING,
-    ESP_TCP_CONNECT,
-    ESP_TCP_CONNECTING,
     ESP_INITIALIZED,
     ESP_INIT_ERROR
 } EspInitState;
@@ -19,8 +17,6 @@ typedef struct {
     EspInitState state;
     const char *wifi_ssid;
     const char *wifi_passwd;
-    const char *host;
-    const char *port;
 } EspInit;
 
 void esp_init_tick(EspInit *init);
