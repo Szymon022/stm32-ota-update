@@ -394,7 +394,7 @@ Esp32TaskStatus esp32_send_binary(Esp32 *esp32, uint8_t *payload, uint16_t lengt
 
 bool esp32_is_send_complete(const Esp32 *esp32, Esp32SendStatus *send_status)
 {
-    if(!esp32 || esp32->state != ESP32_STATE_AT) return false;
+    if(!esp32 || esp32->state != ESP32_STATE_AT || esp32->at_state != ESP32_AT_IDLE) return false;
 
     if(send_status) {
         *send_status = esp32->send_status;
@@ -405,7 +405,7 @@ bool esp32_is_send_complete(const Esp32 *esp32, Esp32SendStatus *send_status)
 
 bool esp32_is_response_ready(const Esp32 *esp32, Esp32ResponseStatus *response_status)
 {
-    if(!esp32 || esp32->state != ESP32_STATE_AT) return false;
+    if(!esp32 || esp32->state != ESP32_STATE_AT || esp32->at_state != ESP32_AT_IDLE) return false;
 
     if(response_status) {
         *response_status = esp32->response_status;
@@ -423,6 +423,8 @@ Esp32TaskStatus esp32_receive_at_response(Esp32 *esp32)
     if(esp32->state != ESP32_STATE_AT) {
         return ESP32_TASK_REJECTED;
     }
+
+    if(esp32->at_state != ESP32_AT_IDLE) return ESP32_TASK_BUSY;
 
     SerialModemTaskStatus status = serial_modem_receive(esp32->modem, 
             esp32->response_buffer, 
@@ -451,6 +453,8 @@ Esp32TaskStatus esp32_receive_bin_response(Esp32 *esp32)
     if(esp32->state != ESP32_STATE_AT) {
         return ESP32_TASK_REJECTED;
     }
+
+    if(esp32->at_state != ESP32_AT_IDLE) return ESP32_TASK_BUSY;
 
     SerialModemTaskStatus status = serial_modem_receive(esp32->modem, 
             esp32->response_buffer, 

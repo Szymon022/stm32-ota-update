@@ -61,18 +61,84 @@ typedef struct {
     uint8_t response_buffer[ESP32_AT_BUFFER_SIZE];
 } Esp32;
 
+
+/**
+ * Initializes Esp32 struct.
+ *
+ * @return if initialized
+ */
 bool esp32_init(Esp32 *esp32, SerialModem *modem);
+
+/**
+ * Ticker for Esp32 instance.
+ */
 void esp32_tick(Esp32 *esp32);
 
+/**
+ * Schedules AT command send.
+ *
+ * @return status of scheduled task. 
+ *      - ESP32_TASK_STARTED - if task was scheduled
+ *      - ESP32_TASK_BUSY - if task not scheduled because esp32 is busy
+ *      - ESP32_TASK_REJECTED - if task not scheduled because params or esp32 state incorrect
+ */
 Esp32TaskStatus esp32_send_at_command(Esp32 *esp32, uint8_t *command, uint16_t length);
+
+/**
+ * Scheduled send binary data.
+ *
+ * @return status of scheduled task. 
+ *      - ESP32_TASK_STARTED - if task was scheduled
+ *      - ESP32_TASK_BUSY - if task not scheduled because esp32 is busy
+ *      - ESP32_TASK_REJECTED - if task not scheduled because params or esp32 state incorrect
+ */
 Esp32TaskStatus esp32_send_binary(Esp32 *esp32, uint8_t *payload, uint16_t length);
 
+/**
+ * Checks if send is completed. If send completed returns its send status.
+ *
+ * @param send_status - returns send status if send completed.
+ *
+ * @return if send is completed
+ */
 bool esp32_is_send_complete(const Esp32 *esp32, Esp32SendStatus *send_status);
+
+/**
+ * Checks if response is ready. If response is ready returns its status.
+ *
+ * @param response_status - return response status if response is ready.
+ *
+ * @return if response is ready
+ */
 bool esp32_is_response_ready(const Esp32 *esp32, Esp32ResponseStatus *response_status);
 
+/**
+ * Schedules reception of at command response.
+ *
+ * @return status of scheduled task. 
+ *      - ESP32_TASK_STARTED - if task was scheduled
+ *      - ESP32_TASK_BUSY - if task not scheduled because esp32 is busy
+ *      - ESP32_TASK_REJECTED - if task not scheduled because params or esp32 state incorrect
+ */
 Esp32TaskStatus esp32_receive_at_response(Esp32 *esp32);
+
+/**
+ * Schedules reception of bin send response.
+ *
+ * @return status of scheduled task. 
+ *      - ESP32_TASK_STARTED - if task was scheduled
+ *      - ESP32_TASK_BUSY - if task not scheduled because esp32 is busy
+ *      - ESP32_TASK_REJECTED - if task not scheduled because params or esp32 state incorrect
+ */
 Esp32TaskStatus esp32_receive_bin_response(Esp32 *esp32);
 
+/**
+ * Returns response if available.
+ *
+ * @param response - ptr to response buffer if response availabe
+ * @param response_length - length of response buffer if response available
+ *
+ */
 bool esp32_get_response(Esp32 *esp32, uint8_t **response, uint16_t *response_length);
 
 #endif // ESP32_H
