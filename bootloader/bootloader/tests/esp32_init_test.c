@@ -14,7 +14,6 @@ FAKE_VALUE_FUNC(Esp32TaskStatus, esp32_send_binary, Esp32 *, uint8_t *, uint16_t
 FAKE_VALUE_FUNC(Esp32TaskStatus, esp32_receive_at_response, Esp32 *);
 
 FAKE_VOID_FUNC(esp32_clear_at_response, Esp32 *);
-FAKE_VALUE_FUNC(const char *, esp32_status_str, Esp32Status);
 
 void setUp() {
     RESET_FAKE(esp32_init);
@@ -23,7 +22,6 @@ void setUp() {
     RESET_FAKE(esp32_send_binary);
     RESET_FAKE(esp32_receive_at_response);
     RESET_FAKE(esp32_clear_at_response);
-    RESET_FAKE(esp32_status_str);
 }
 
 void tearDown() {

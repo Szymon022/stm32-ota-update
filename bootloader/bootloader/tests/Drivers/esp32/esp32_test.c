@@ -564,17 +564,6 @@ void GIVEN_ESP32_AT_RECEIVING_BIN_state_WHEN_esp32_tick_called_AND_response_erro
     TEST_ASSERT_EQUAL(ESP32_AT_IDLE, esp.at_state);
 }
 
-void WHEN_esp32_status_str_called_THEN_valid_string_returned() {
-    TEST_ASSERT_EQUAL_STRING("ESP32_STATUS_OK", esp32_status_str(ESP32_STATUS_OK));
-    TEST_ASSERT_EQUAL_STRING("ESP32_STATUS_ERROR", esp32_status_str(ESP32_STATUS_ERROR));
-    TEST_ASSERT_EQUAL_STRING("ESP32_STATUS_TIMEOUT", esp32_status_str(ESP32_STATUS_TIMEOUT));
-    TEST_ASSERT_EQUAL_STRING("ESP32_STATUS_OVERFLOW", esp32_status_str(ESP32_STATUS_OVERFLOW));
-    TEST_ASSERT_EQUAL_STRING("ESP32_STATUS_PENDING", esp32_status_str(ESP32_STATUS_PENDING));
-    TEST_ASSERT_EQUAL_STRING("ESP32_STATUS_UNAVAILABLE", esp32_status_str(ESP32_STATUS_UNAVAILABLE));
-    TEST_ASSERT_EQUAL_STRING("ESP32_STATUS_INVALID_ARG", esp32_status_str(ESP32_STATUS_INVALID_ARG));
-    TEST_ASSERT_EQUAL_STRING("ESP32_STATUS_INVALID_STATE", esp32_status_str(ESP32_STATUS_INVALID_STATE));
-}
-
 int main() {
     UNITY_BEGIN();
 
@@ -626,8 +615,6 @@ int main() {
     RUN_TEST(GIVEN_ESP32_STATE_ERROR_state_WHEN_esp32_receive_at_response_called_THEN_ESP32_TASK_REJECTED_returned);
     RUN_TEST(WHEN_esp32_receive_at_response_called_THEN_ESP32_TASK_STARTED_returned);
     RUN_TEST(WHEN_esp32_receive_at_response_AND_serial_modem_busy_THEN_returns_ESP32_TASK_BUSY);
-
-    RUN_TEST(WHEN_esp32_status_str_called_THEN_valid_string_returned);
 
     return UNITY_END();
 }

@@ -484,30 +484,3 @@ bool esp32_get_response(Esp32 *esp32, uint8_t **response, uint16_t *response_len
 
     return true;
 }
-
-void esp32_clear_at_response(Esp32 *esp32) 
-{
-}
-
-const char *esp32_status_str(Esp32Status status) {
-    switch (status) {
-        case ESP32_STATUS_OK:
-            return "ESP32_STATUS_OK";
-        case ESP32_STATUS_ERROR:
-            return "ESP32_STATUS_ERROR";
-        case ESP32_STATUS_TIMEOUT:
-            return "ESP32_STATUS_TIMEOUT";
-        case ESP32_STATUS_OVERFLOW:
-            return "ESP32_STATUS_OVERFLOW";
-        case ESP32_STATUS_PENDING:
-            return "ESP32_STATUS_PENDING";
-        case ESP32_STATUS_UNAVAILABLE:
-            return "ESP32_STATUS_UNAVAILABLE";
-        case ESP32_STATUS_INVALID_ARG:
-            return "ESP32_STATUS_INVALID_ARG";
-        case ESP32_STATUS_INVALID_STATE:
-            return "ESP32_STATUS_INVALID_STATE";
-        default:
-            return "undefined esp32 status";
-    };
-}
