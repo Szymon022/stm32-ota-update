@@ -476,7 +476,7 @@ Esp32TaskStatus esp32_receive_bin_response(Esp32 *esp32)
 
 bool esp32_get_response(Esp32 *esp32, uint8_t **response, uint16_t *response_length)
 {
-    if(!esp32 || esp32->at_state != ESP32_AT_IDLE) return false;
+    if(!esp32 || esp32->state != ESP32_STATE_AT || esp32->at_state != ESP32_AT_IDLE) return false;
 
     if(response) {
         *response = esp32->response_buffer;
