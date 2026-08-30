@@ -642,6 +642,56 @@ void WHEN_esp32_receive_bin_response_called_AND_esp_no_in_ESP32_AT_IDLE_state_TH
     TEST_ASSERT_EQUAL(ESP32_TASK_BUSY, status);
 }
 
+void GIVEN_invalid_args_WHEN_esp32_is_send_complete_called_THEN_false_returned() {
+    TEST_ASSERT_FALSE(esp32_is_send_complete(NULL, NULL));
+
+    esp32_init(&esp, &dummy_modem);
+    esp.state = ESP32_STATE_AT;
+    esp.at_state = ESP32_AT_SENDING;
+    TEST_ASSERT_FALSE(esp32_is_send_complete(&esp, NULL));
+
+    esp32_init(&esp, &dummy_modem);
+    esp.state = ESP32_STATE_ERROR;
+    esp.at_state = ESP32_AT_IDLE;
+    TEST_ASSERT_FALSE(esp32_is_send_complete(&esp, NULL));
+}
+
+void GIVEN_ESP32_AT_STATE_state_AND_ESP32_AT_IDLE_state_WHEN_esp32_is_send_complete_called_THEN_true_returned_AND_send_status() {
+    esp32_init(&esp, &dummy_modem);
+    esp.send_status = ESP32_SEND_TIMEOUT;
+
+    Esp32SendStatus status;
+    TEST_ASSERT_TRUE(esp32_is_send_complete(&esp, &status));
+    TEST_ASSERT_EQUAL(ESP32_SEND_TIMEOUT, status);
+
+    TEST_ASSERT_TRUE(esp32_is_send_complete(&esp, NULL));
+}
+
+void GIVEN_invalid_args_WHEN_esp32_is_response_ready_called_THEN_false_returned() {
+    TEST_ASSERT_FALSE(esp32_is_response_ready(NULL, NULL));
+
+    esp32_init(&esp, &dummy_modem);
+    esp.state = ESP32_STATE_AT;
+    esp.at_state = ESP32_AT_SENDING;
+    TEST_ASSERT_FALSE(esp32_is_response_ready(&esp, NULL));
+
+    esp32_init(&esp, &dummy_modem);
+    esp.state = ESP32_STATE_ERROR;
+    esp.at_state = ESP32_AT_IDLE;
+    TEST_ASSERT_FALSE(esp32_is_response_ready(&esp, NULL));
+}
+
+void GIVEN_ESP32_AT_STATE_state_AND_ESP32_AT_IDLE_state_WHEN_esp32_is_response_ready_called_THEN_true_returned_AND_send_status() {
+    esp32_init(&esp, &dummy_modem);
+    esp.response_status = ESP32_RESPONSE_TIMEOUT;
+
+    Esp32ResponseStatus status;
+    TEST_ASSERT_TRUE(esp32_is_response_ready(&esp, &status));
+    TEST_ASSERT_EQUAL(ESP32_RESPONSE_TIMEOUT, status);
+
+    TEST_ASSERT_TRUE(esp32_is_response_ready(&esp, NULL));
+}
+
 int main() {
     UNITY_BEGIN();
 
@@ -702,6 +752,11 @@ int main() {
     RUN_TEST(WHEN_esp32_receive_bin_response_called_AND_serial_modem_receive_busy_THEN_ESP32_TASK_BUSY_returned );
     RUN_TEST(WHEN_esp32_receive_bin_response_called_AND_serial_modem_rejected_THEN_ESP32_TASK_REJECTED_returned);
     RUN_TEST(WHEN_esp32_receive_bin_response_called_AND_esp_no_in_ESP32_AT_IDLE_state_THEN_ESP32_TASK_BUSY_returned);
+
+    RUN_TEST(GIVEN_invalid_args_WHEN_esp32_is_send_complete_called_THEN_false_returned);
+    RUN_TEST(GIVEN_ESP32_AT_STATE_state_AND_ESP32_AT_IDLE_state_WHEN_esp32_is_send_complete_called_THEN_true_returned_AND_send_status);
+    RUN_TEST(GIVEN_invalid_args_WHEN_esp32_is_response_ready_called_THEN_false_returned);
+    RUN_TEST(GIVEN_ESP32_AT_STATE_state_AND_ESP32_AT_IDLE_state_WHEN_esp32_is_response_ready_called_THEN_true_returned_AND_send_status);
 
     return UNITY_END();
 }
