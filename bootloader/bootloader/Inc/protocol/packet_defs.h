@@ -5,7 +5,6 @@
 
 typedef enum {
     ACK,
-    NACK,
     RESEND,
     CMD,
     DATA,

@@ -1,8 +1,50 @@
 #include "packet.h"
 #include <stdlib.h>
 #include <string.h>
+#include "crc.h"
+#include "packet_defs.h"
 
-bool packet_create(const uint8_t *bytes, const uint16_t length, Packet *packet)
+#define MAX_CRC_BUFFER 512
+static uint8_t crc_calculate_buffer[MAX_CRC_BUFFER];
+
+bool packet_create_status(Packet *packet, PacketType type)
+{
+    if(!packet) return false;
+
+    packet->type = type;
+    packet->length = 0;
+    packet->data = NULL;
+
+    uint16_t length;
+    if(!packet_to_bytes(packet, crc_calculate_buffer, MAX_CRC_BUFFER, &length)) {
+        return false;
+    }
+
+    // calculate crc of whole packet except the crc field
+    packet->crc = crc_create(crc_calculate_buffer, length - sizeof(packet->crc));
+    return true;
+}
+
+bool packet_create_data(Packet *packet, uint8_t *data, uint16_t length) 
+{
+    if(!packet || !data || length == 0) return false;
+
+    packet->type = DATA;
+    packet->length = length;
+    packet->data = data;
+
+    uint16_t packet_length;
+    if(!packet_to_bytes(packet, crc_calculate_buffer, MAX_CRC_BUFFER, &packet_length)) {
+        return false;
+    }
+
+    // calculate crc of whole packet except the crc field
+    packet->crc = crc_create(crc_calculate_buffer, packet_length - sizeof(packet->crc));
+
+    return true;
+}
+
+bool packet_from_bytes(const uint8_t *bytes, const uint16_t length, Packet *packet)
 {
     if(!bytes || !packet || length < 5) return false;
 
@@ -29,6 +71,8 @@ bool packet_create(const uint8_t *bytes, const uint16_t length, Packet *packet)
 
     return true;
 }
+
+
 
 bool packet_to_bytes(const Packet *packet, uint8_t *bytes, uint16_t max_length, uint16_t *length)
 {
@@ -75,15 +119,12 @@ bool packet_get_type(const Packet *packet, PacketType *type)
         t = ACK;
         break;
     case 1:
-        t = NACK;
-        break;
-    case 2:
         t = RESEND;
         break;
-    case 3:
+    case 2:
         t = CMD;
         break;
-    case 4:
+    case 3:
         t = DATA;
         break;
 

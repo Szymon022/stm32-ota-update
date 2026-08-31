@@ -1,6 +1,7 @@
 #include "socket_client.h"
 #include "esp32.h"
 #include "packet.h"
+#include "packet_defs.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -23,6 +24,27 @@ bool socket_init(SocketClient *client, Esp32 *esp32)
     client->state = SOCKET_IDLE;
 
     return true;
+}
+
+static void send_status_packet(SocketClient *client, PacketType type, SocketState on_error, SocketState on_success) 
+{
+    Packet resend_packet;
+    if(!packet_create_status(&resend_packet, RESEND)) {
+        client->state = on_error;
+        return;
+    }
+
+    if(!packet_to_bytes(&resend_packet, client->send_buffer, MAX_BUFFER_LENGTH, &client->send_length)) {
+        client->state = on_error;
+        return;
+    }
+
+    Esp32TaskStatus status = esp32_send_binary(client->esp32, client->send_buffer, client->send_length);
+    if(status == ESP32_TASK_STARTED) {
+        client->state = on_success;
+    } else if(status == ESP32_TASK_REJECTED) {
+        client->state = on_error;
+    }
 }
 
 static void handle_connected_state(SocketClient *client)
@@ -73,7 +95,7 @@ static void handle_connected_state(SocketClient *client)
             uint16_t response_length;
             esp32_get_response(client->esp32, &response, &response_length);
 
-            if(!packet_create(response, response_length, &client->received_packet)) {
+            if(!packet_from_bytes(response, response_length, &client->received_packet)) {
                 client->state = SOCKET_IDLE;
                 break;
             }
@@ -112,6 +134,47 @@ static void handle_connected_state(SocketClient *client)
                 break;
             }
             break;
+        }
+
+        case SOCKET_RECEIVING:
+        {
+            Esp32ResponseStatus response_status;
+            if(!esp32_is_response_ready(client->esp32, &response_status)) {
+                break;
+            }
+
+            if(response_status != ESP32_RESPONSE_OK) {
+                client->state = SOCKET_IDLE;
+                break;
+            }
+
+            uint8_t *response;
+            uint16_t response_length;
+            esp32_get_response(client->esp32, &response, &response_length);
+
+            if(!packet_from_bytes(response, response_length, &client->received_packet)) {
+                client->state = SOCKET_IDLE;
+                break;
+            }
+            client->state = SOCKET_PROCESSING_RECEIVED_PACKET;
+
+            break;
+        }
+
+        case SOCKET_PROCESSING_RECEIVED_PACKET:
+        {
+            Packet *packet = &client->received_packet;
+            if(!packet_verify_crc(packet)) {
+                send_status_packet(client, RESEND, SOCKET_IDLE, SOCKET_RECEIVING);
+                break;
+            } else if(packet->type == DATA) {
+                send_status_packet(client, ACK, SOCKET_IDLE, SOCKET_IDLE);
+                break;
+            } else {
+                // At this point only DATA and CMD are valid, but ONLY DATA is supported by now.
+                client->state = SOCKET_IDLE;
+                break;
+            }
         }
 
         default:
