@@ -1,3 +1,4 @@
+#include "packet_defs.h"
 #include "unity.h"
 #include "packet.h"
 #include "fff.h"
@@ -18,14 +19,14 @@ void tearDown() {
 }
 
 void GIVEN_NULL_packet_WHEN_packet_create_status_called_THEN_false_returned() {
-    TEST_ASSERT_FALSE(packet_create_status(NULL, RESEND));
+    TEST_ASSERT_FALSE(packet_create_status(NULL, RESEND, 0));
 }
 
 void WHEN_packet_create_status_called_THEN_packet_with_empty_data_field_created() {
     crc_create_fake.return_val = 0xcafe;
 
     Packet packet;
-    bool is_success = packet_create_status(&packet, RESEND);
+    bool is_success = packet_create_status(&packet, RESEND, 0);
 
     TEST_ASSERT_TRUE(is_success);
 
@@ -39,7 +40,7 @@ void WHEN_packet_create_status_called_THEN_crc_calculated_for_all_fields_except_
     crc_create_fake.return_val = 0xcafe;
 
     Packet packet;
-    bool is_success = packet_create_status(&packet, RESEND);
+    bool is_success = packet_create_status(&packet, RESEND, 0);
 
     TEST_ASSERT_TRUE(is_success);
     const uint8_t *crc_bytes = crc_create_fake.arg0_val;
@@ -54,19 +55,19 @@ void WHEN_packet_create_status_called_THEN_crc_calculated_for_all_fields_except_
 }
 
 void GIVEN_invalid_inputs_WHEN_packet_create_data_called_THEN_false_returned() {
-    TEST_ASSERT_FALSE(packet_create_data(NULL, (uint8_t *)"data", 4));
+    TEST_ASSERT_FALSE(packet_create_data(NULL, (uint8_t *)"data", 4, 0));
 
     Packet packet;
-    TEST_ASSERT_FALSE(packet_create_data(&packet, NULL, 4));
+    TEST_ASSERT_FALSE(packet_create_data(&packet, NULL, 4, 0));
 
-    TEST_ASSERT_FALSE(packet_create_data(&packet, (uint8_t *)"data", 0));
+    TEST_ASSERT_FALSE(packet_create_data(&packet, (uint8_t *)"data", 0, 0));
 }
 
 void WHEN_packet_create_data_called_THEN_packet_with_data_field_filled_created() {
     crc_create_fake.return_val = 0xcafe;
 
     Packet packet;
-    bool is_success = packet_create_data(&packet, (uint8_t *)"data", 4);
+    bool is_success = packet_create_data(&packet, (uint8_t *)"data", 4, 0);
 
     TEST_ASSERT_TRUE(is_success);
 
@@ -80,7 +81,7 @@ void WHEN_packet_create_data_called_THEN_crc_calculated_from_all_fields_except_c
     crc_create_fake.return_val = 0xcafe;
 
     Packet packet;
-    bool is_success = packet_create_data(&packet, (uint8_t *)"data", 4);
+    bool is_success = packet_create_data(&packet, (uint8_t *)"data", 4, 0);
 
     TEST_ASSERT_TRUE(is_success);
 
@@ -140,8 +141,13 @@ void GIVEN_valid_packet_bytes_WHEN_packet_from_bytes_called_THEN_correct_packet_
     uint16_t data_length = 4;
     uint8_t data[] = { 0xca, 0xfe, 0xba, 0xbe };
     uint8_t bytes[] = {
+        // sync bytes
+        PACKET_SYNC_BYTES & 0xff,
+        (PACKET_SYNC_BYTES >> 8) & 0xff,
         // type
-        4,
+        DATA,
+        // sequence number
+        69,
         // data length (little endian)
         data_length & 0xff,
         (data_length >> 8) & 0xff,
@@ -159,7 +165,56 @@ void GIVEN_valid_packet_bytes_WHEN_packet_from_bytes_called_THEN_correct_packet_
 
     TEST_ASSERT_TRUE(packet_from_bytes(bytes, sizeof(bytes), &packet));
 
-    TEST_ASSERT_EQUAL_UINT8(4, packet.type);
+    TEST_ASSERT_EQUAL_UINT16(PACKET_SYNC_BYTES, packet.sync_bytes);
+    TEST_ASSERT_EQUAL_UINT8(DATA, packet.type);
+    TEST_ASSERT_EQUAL_UINT8(69, packet.sequence_number);
+    TEST_ASSERT_EQUAL_UINT16(4, packet.length);
+
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(data, packet.data, 4);
+    TEST_ASSERT_EQUAL_UINT16(0x1234, packet.crc);
+}
+
+void GIVEN_valid_packet_bytes_AND_bytes_padded_with_garbage_WHEN_packet_from_bytes_called_THEN_correct_packet_is_created() {
+    uint16_t data_length = 4;
+    uint8_t data[] = { 0xca, 0xfe, 0xba, 0xbe };
+    uint8_t bytes[] = {
+        // garbage bytes
+        0xca,
+        0xfe,
+        0x1f,
+        0x69,
+        // sync bytes
+        PACKET_SYNC_BYTES & 0xff,
+        (PACKET_SYNC_BYTES >> 8) & 0xff,
+        // type
+        DATA,
+        // sequence number
+        69,
+        // data length (little endian)
+        data_length & 0xff,
+        (data_length >> 8) & 0xff,
+        // data
+        data[0],
+        data[1],
+        data[2],
+        data[3],
+        // crc: 2 bytes
+        0x34,
+        0x12,
+        // garbage bytes
+        0xca,
+        0xfe,
+        0x1f,
+        0x69,
+    };
+
+    Packet packet;
+
+    TEST_ASSERT_TRUE(packet_from_bytes(bytes, sizeof(bytes), &packet));
+
+    TEST_ASSERT_EQUAL_UINT16(PACKET_SYNC_BYTES, packet.sync_bytes);
+    TEST_ASSERT_EQUAL_UINT8(DATA, packet.type);
+    TEST_ASSERT_EQUAL_UINT8(69, packet.sequence_number);
     TEST_ASSERT_EQUAL_UINT16(4, packet.length);
 
     TEST_ASSERT_EQUAL_UINT8_ARRAY(data, packet.data, 4);
@@ -169,8 +224,13 @@ void GIVEN_valid_packet_bytes_WHEN_packet_from_bytes_called_THEN_correct_packet_
 void GIVEN_packet_bytes_without_data_WHEN_packet_from_bytes_called_THEN_correct_packed_is_created() {
     uint16_t data_length = 0;
     uint8_t bytes[] = {
+        // sync bytes
+        PACKET_SYNC_BYTES & 0xff,
+        (PACKET_SYNC_BYTES >> 8) & 0xff,
         // type
-        4,
+        ACK,
+        // sequence number
+        69,
         // data length (little endian)
         data_length & 0xff,
         (data_length >> 8) & 0xff,
@@ -184,7 +244,51 @@ void GIVEN_packet_bytes_without_data_WHEN_packet_from_bytes_called_THEN_correct_
 
     TEST_ASSERT_TRUE(packet_from_bytes(bytes, sizeof(bytes), &packet));
 
-    TEST_ASSERT_EQUAL_UINT8(4, packet.type);
+    TEST_ASSERT_EQUAL_UINT16(PACKET_SYNC_BYTES, packet.sync_bytes);
+    TEST_ASSERT_EQUAL_UINT8(ACK, packet.type);
+    TEST_ASSERT_EQUAL_UINT8(69, packet.sequence_number);
+    TEST_ASSERT_EQUAL_UINT16(0, packet.length);
+
+    TEST_ASSERT_EQUAL_PTR(NULL, packet.data);
+    TEST_ASSERT_EQUAL_UINT16(0x1234, packet.crc);
+}
+
+void GIVEN_packet_bytes_without_data_AND_bytes_padded_with_garbage_WHEN_packet_from_bytes_called_THEN_correct_packed_is_created() {
+    uint16_t data_length = 0;
+    uint8_t bytes[] = {
+        // garbage bytes
+        0xca,
+        0xfe,
+        0x1f,
+        0x69,
+        // sync bytes
+        PACKET_SYNC_BYTES & 0xff,
+        (PACKET_SYNC_BYTES >> 8) & 0xff,
+        // type
+        ACK,
+        // sequence number
+        69,
+        // data length (little endian)
+        data_length & 0xff,
+        (data_length >> 8) & 0xff,
+        // no data
+        // crc: 2 bytes
+        0x34,
+        0x12,
+        // garbage bytes
+        0xca,
+        0xfe,
+        0x1f,
+        0x69,
+    };
+
+    Packet packet;
+
+    TEST_ASSERT_TRUE(packet_from_bytes(bytes, sizeof(bytes), &packet));
+
+    TEST_ASSERT_EQUAL_UINT16(PACKET_SYNC_BYTES, packet.sync_bytes);
+    TEST_ASSERT_EQUAL_UINT8(ACK, packet.type);
+    TEST_ASSERT_EQUAL_UINT8(69, packet.sequence_number);
     TEST_ASSERT_EQUAL_UINT16(0, packet.length);
 
     TEST_ASSERT_EQUAL_PTR(NULL, packet.data);
@@ -245,15 +349,23 @@ void GIVEN_max_length_less_than_packet_size_WHEN_packet_to_bytes_called_THEN_fal
 void GIVEN_max_length_greater_or_equal_packet_size_WHEN_packet_to_bytes_called_THEN_true_returned() {
     uint8_t data[] = {0xca, 0xfe, 0xba, 0xbe};
     Packet packet = (Packet) {
-        .type = 0,
+        .sync_bytes = PACKET_SYNC_BYTES,
+        .type = ACK,
+        .sequence_number = 69,
         .length = 4,
         .data = data,
         .crc = 0xbabe
     };
 
     uint8_t expected_bytes[] = {
+        // sequence number
+        0x55,
+        0xaa,
+        // type
         0,
-        // 4 (10) == 0x0004 (16) (little endian)
+        // sequence number
+        69,
+        // length: 4 (10) == 0x0004 (16) (little endian)
         0x04,
         0x00,
         // data
@@ -269,12 +381,12 @@ void GIVEN_max_length_greater_or_equal_packet_size_WHEN_packet_to_bytes_called_T
     uint8_t bytes[64] = {0};
     uint16_t actual_length;
 
-    TEST_ASSERT_TRUE(packet_to_bytes(&packet, bytes, 9, &actual_length));
-    TEST_ASSERT_EQUAL_UINT16(9, actual_length);
+    TEST_ASSERT_TRUE(packet_to_bytes(&packet, bytes, 12, &actual_length));
+    TEST_ASSERT_EQUAL_UINT16(12, actual_length);
     TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_bytes, bytes, sizeof(expected_bytes));
 
     TEST_ASSERT_TRUE(packet_to_bytes(&packet, bytes, sizeof(bytes), &actual_length));
-    TEST_ASSERT_EQUAL_UINT16(9, actual_length);
+    TEST_ASSERT_EQUAL_UINT16(12, actual_length);
     TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_bytes, bytes, sizeof(expected_bytes));
 }
 
@@ -285,13 +397,15 @@ void GIVEN_NULL_packet_WHEN_packet_get_size_called_THEN_0_returned() {
 void GIVEN_packet_WHEN_packet_get_size_called_THEN_actual_byte_size_returned() {
     uint8_t data[] = {0xca, 0xfe, 0xba, 0xbe};
     Packet packet = (Packet) {
+        .sync_bytes = PACKET_SYNC_BYTES,
         .type = 0,
+        .sequence_number = 69,
         .length = 4,
         .data = data,
         .crc = 0xbabe
     };
 
-    TEST_ASSERT_EQUAL_UINT16(9, packet_get_size(&packet));
+    TEST_ASSERT_EQUAL_UINT16(12, packet_get_size(&packet));
 }
 
 void GIVEN_NULL_packet_WHEN_packet_get_type_called_THEN_false_returned() {
@@ -358,7 +472,9 @@ int main() {
     RUN_TEST(GIVEN_length_less_than_5_WHEN_packet_from_bytes_called_THEN_false_returned);
     RUN_TEST(GIVEN_length_different_than_actual_data_length_WHEN_packet_from_bytes_called_THEN_false_returned);
     RUN_TEST(GIVEN_valid_packet_bytes_WHEN_packet_from_bytes_called_THEN_correct_packet_is_created);
+    RUN_TEST(GIVEN_valid_packet_bytes_AND_bytes_padded_with_garbage_WHEN_packet_from_bytes_called_THEN_correct_packet_is_created);
     RUN_TEST(GIVEN_packet_bytes_without_data_WHEN_packet_from_bytes_called_THEN_correct_packed_is_created);
+    RUN_TEST(GIVEN_packet_bytes_without_data_AND_bytes_padded_with_garbage_WHEN_packet_from_bytes_called_THEN_correct_packed_is_created);
 
     RUN_TEST(GIVEN_NULL_bytes_WHEN_packet_to_bytes_called_THEN_false_returned);
     RUN_TEST(GIVEN_NULL_length_WHEN_packet_to_bytes_called_THEN_false_returned);

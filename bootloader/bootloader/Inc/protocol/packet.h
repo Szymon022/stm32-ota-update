@@ -4,9 +4,9 @@
 #include "packet_defs.h"
 #include <stdbool.h>
 
-bool packet_create_data(Packet *packet, uint8_t *data, uint16_t length);
-bool packet_create_status(Packet *packet, PacketType type);
-bool packet_from_bytes(const uint8_t *bytes, const uint16_t length, Packet *packet);
+bool packet_create_data(Packet *packet, uint8_t *data, uint16_t length, uint8_t sequence_number);
+bool packet_create_status(Packet *packet, PacketType type, uint8_t sequence_number);
+bool packet_from_bytes(uint8_t *bytes, const uint16_t length, Packet *packet);
 bool packet_to_bytes(const Packet *packet, uint8_t *bytes, uint16_t max_length, uint16_t *length);
 bool packet_get_type(const Packet *packet, PacketType *type); 
 bool packet_verify_crc(const Packet *packet);
