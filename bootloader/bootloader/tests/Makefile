@@ -9,13 +9,13 @@ SRC_DIR = ../Src
 
 INCLUDES = $(LIBS_DIR)/unity \
 			$(LIBS_DIR)/fff \
-			../Inc \
 			$(DRIVERS_DIR)/esp32/Inc \
 			$(DRIVERS_DIR)/uart/Inc \
 			$(DRIVERS_DIR)/CMSIS/Include \
 			$(DRIVERS_DIR)/CMSIS/Device/ST/STM32F4xx/Include \
 			$(DRIVERS_DIR)/STM32F4xx_HAL_Driver/Inc \
 			$(SHARED_DIR)/datastructures/Inc \
+			../Inc \
 			../Inc/protocol
 
 TEST_SOURCES = $(LIBS_DIR)/unity/unity.c 
@@ -78,6 +78,17 @@ CRC_BIN = $(OUTPUT_DIR)/crc_test
 $(CRC_BIN): $(CRC_TEST_SOURCES) $(INCLUDES)
 	mkdir -p $(OUTPUT_DIR)
 	$(CC) $(INCLUDE_FLAGS) $(TEST_SOURCES) $(CRC_TEST_SOURCES) -o $@
+
+##### socket_client.c tests #####
+SOCKET_CLIENT_TEST_SOURCES = ./socket_client_test.c \
+						$(SRC_DIR)/protocol/packet.c \
+						$(SRC_DIR)/protocol/crc.c \
+						$(SRC_DIR)/socket_client.c 
+
+SOCKET_CLIENT_BIN = $(OUTPUT_DIR)/crc_test
+$(SOCKET_CLIENT_BIN): $(SOCKET_CLIENT_TEST_SOURCES) $(INCLUDES)
+	mkdir -p $(OUTPUT_DIR)
+	$(CC) $(INCLUDE_FLAGS) $(TEST_SOURCES) $(SOCKET_CLIENT_TEST_SOURCES) -o $@
 
 TEST_TARGETS = $(ESP32_PARSERS_BIN) \
 				$(ESP32_BIN) \
