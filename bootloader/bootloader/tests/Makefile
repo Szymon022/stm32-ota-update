@@ -70,16 +70,27 @@ $(PACKET_BIN): $(PACKET_TEST_SOURCES) $(INCLUDES)
 	mkdir -p $(OUTPUT_DIR)
 	$(CC) $(INCLUDE_FLAGS) $(TEST_SOURCES) $(PACKET_TEST_SOURCES) -o $@
 
+##### crc.c tests #####
+CRC_TEST_SOURCES = ./protocol/crc_test.c \
+						$(SRC_DIR)/protocol/crc.c
+
+CRC_BIN = $(OUTPUT_DIR)/crc_test
+$(CRC_BIN): $(CRC_TEST_SOURCES) $(INCLUDES)
+	mkdir -p $(OUTPUT_DIR)
+	$(CC) $(INCLUDE_FLAGS) $(TEST_SOURCES) $(CRC_TEST_SOURCES) -o $@
+
 TEST_TARGETS = $(ESP32_PARSERS_BIN) \
 				$(ESP32_BIN) \
 				$(ESP32_INIT_BIN) \
-				$(PACKET_BIN)
+				$(PACKET_BIN) \
+				$(CRC_BIN)
 
 unit_tests: $(TEST_TARGETS)
 	@./$(ESP32_PARSERS_BIN)
 	@./$(ESP32_BIN)
 	@./$(ESP32_INIT_BIN)
 	@./$(PACKET_BIN)
+	@./$(CRC_BIN)
 
 clean:
 	rm -rf $(OUTPUT_DIR)
