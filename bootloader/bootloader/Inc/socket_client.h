@@ -37,6 +37,10 @@ typedef enum {
 typedef struct {
     Esp32 *esp32;
 
+    uint8_t sequence_number;
+    int16_t last_send_sequence_number;
+    int16_t last_received_sequence_number;
+
     uint8_t send_buffer[MAX_BUFFER_LENGTH];
     uint16_t send_length;
 
@@ -55,8 +59,8 @@ SocketTaskStatus socket_disconnect(SocketClient *client);
 
 bool socket_is_connected(const SocketClient *client);
 
-SocketTaskStatus socket_send(SocketClient *client, const Packet *packet);
-SocketTaskStatus socket_receive(SocketClient *client, Packet *packet);
+SocketTaskStatus socket_send(SocketClient *client, uint8_t *data, uint16_t length);
+SocketTaskStatus socket_receive(SocketClient *client);
 
 
 #endif // SOCKET_CLIENT_H
