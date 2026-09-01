@@ -81,11 +81,9 @@ $(CRC_BIN): $(CRC_TEST_SOURCES) $(INCLUDES)
 
 ##### socket_client.c tests #####
 SOCKET_CLIENT_TEST_SOURCES = ./socket_client_test.c \
-						$(SRC_DIR)/protocol/packet.c \
-						$(SRC_DIR)/protocol/crc.c \
 						$(SRC_DIR)/socket_client.c 
 
-SOCKET_CLIENT_BIN = $(OUTPUT_DIR)/crc_test
+SOCKET_CLIENT_BIN = $(OUTPUT_DIR)/socket_client_test
 $(SOCKET_CLIENT_BIN): $(SOCKET_CLIENT_TEST_SOURCES) $(INCLUDES)
 	mkdir -p $(OUTPUT_DIR)
 	$(CC) $(INCLUDE_FLAGS) $(TEST_SOURCES) $(SOCKET_CLIENT_TEST_SOURCES) -o $@
@@ -94,7 +92,8 @@ TEST_TARGETS = $(ESP32_PARSERS_BIN) \
 				$(ESP32_BIN) \
 				$(ESP32_INIT_BIN) \
 				$(PACKET_BIN) \
-				$(CRC_BIN)
+				$(CRC_BIN) \
+				$(SOCKET_CLIENT_BIN)
 
 unit_tests: $(TEST_TARGETS)
 	@./$(ESP32_PARSERS_BIN)
@@ -102,6 +101,7 @@ unit_tests: $(TEST_TARGETS)
 	@./$(ESP32_INIT_BIN)
 	@./$(PACKET_BIN)
 	@./$(CRC_BIN)
+	@./$(SOCKET_CLIENT_BIN)
 
 clean:
 	rm -rf $(OUTPUT_DIR)
