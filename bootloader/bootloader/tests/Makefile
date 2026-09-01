@@ -61,7 +61,7 @@ TEST_TARGETS = $(ESP32_PARSERS_BIN) \
 				$(ESP32_BIN) \
 				$(ESP32_INIT_BIN)
 
-##### esp32_init.c tests #####
+##### packet.c tests #####
 PACKET_TEST_SOURCES = ./protocol/packet_test.c \
 						$(SRC_DIR)/protocol/packet.c
 
