@@ -1,4 +1,5 @@
 #include "esp32.h"
+#include "packet_defs.h"
 #include "socket_client.h"
 #include "unity.h"
 #include "fff.h"
@@ -41,6 +42,14 @@ void setUp() {
     RESET_FAKE(esp32_receive_at_response);
     RESET_FAKE(esp32_receive_bin_response);
     RESET_FAKE(esp32_get_response);
+
+    RESET_FAKE(packet_create_data);
+    RESET_FAKE(packet_create_status);
+    RESET_FAKE(packet_from_bytes);
+    RESET_FAKE(packet_to_bytes);
+    RESET_FAKE(packet_get_type);
+    RESET_FAKE(packet_verify_crc);
+    RESET_FAKE(packet_get_size);
 }
 
 void tearDown() {
@@ -101,6 +110,20 @@ void GIVEN_SOCKET_DISCONNECTING_RECEIVE_state_WHEN_socket_tick_called_AND_esp_re
 void GIVEN_SOCKET_DISCONNECTING_RECEIVE_state_WHEN_socket_tick_called_AND_esp_response_ready_AND_ok_THEN_sequence_numbers_are_reset_AND_connection_state_transtions_to_SOCKET_DISCONNECTED();
 
 // SOCKET_CONNECTED
+// SOCKET_SENDING
+void GIVEN_SOCKET_SENDING_state_WHEN_socket_tick_called_AND_esp_send_not_complete_THEN_state_stays_the_same();
+void GIVEN_SOCKET_SENDING_state_WHEN_socket_tick_called_AND_esp_send_status_not_ok_THEN_state_transitions_to_SOCKET_IDLE();
+void GIVEN_SOCKET_SENDING_state_WHEN_socket_tick_called_AND_esp_send_status_ok_AND_esp_receive_started_THEN_transitions_to_SOCKET_RECEIVING_STATUS();
+void GIVEN_SOCKET_SENDING_state_WHEN_socket_tick_called_AND_esp_send_status_ok_AND_esp_receive_busy_THEN_state_stays_the_same();
+void GIVEN_SOCKET_SENDING_state_WHEN_socket_tick_called_AND_esp_send_status_ok_AND_esp_receive_rejected_THEN_state_transtions_to_SOCKET_IDLE();
+
+// SOCKET_RECEIVING_STATUS
+void GIVEN_SOCKET_RECEIVING_STATUS_state_WHEN_socket_tick_called_AND_esp_response_not_ready_THEN_state_stays_the_same();
+void GIVEN_SOCKET_RECEIVING_STATUS_state_WHEN_socket_tick_called_AND_esp_response_not_ok_THEN_state_transitions_to_SOCKET_IDLE();
+void GIVEN_SOCKET_RECEIVING_STATUS_state_WHEN_socket_tick_called_AND_esp_response_ok_AND_received_valid_packet_THEN_state_transtions_to_SOCKET_PROCESSING_STATUS();
+void GIVEN_SOCKET_RECEIVING_STATUS_state_WHEN_socket_tick_called_AND_esp_response_ok_AND_received_invalid_packet_THEN_state_transitions_to_SOCKET_IDLE();
+
+// SOCKET_PROCESSING_STATUS
 
 int main() {
     UNITY_BEGIN();
@@ -158,6 +181,20 @@ int main() {
     RUN_TEST(GIVEN_SOCKET_DISCONNECTING_RECEIVE_state_WHEN_socket_tick_called_AND_esp_response_not_ready_THEN_connection_state_stays_the_same);
     RUN_TEST(GIVEN_SOCKET_DISCONNECTING_RECEIVE_state_WHEN_socket_tick_called_AND_esp_response_ready_AND_not_ok_THEN_connection_state_transtions_to_SOCKET_CONNECTED);
     RUN_TEST(GIVEN_SOCKET_DISCONNECTING_RECEIVE_state_WHEN_socket_tick_called_AND_esp_response_ready_AND_ok_THEN_sequence_numbers_are_reset_AND_connection_state_transtions_to_SOCKET_DISCONNECTED);
+
+    // SOCKET_CONNECTED
+    // SOCKET_SENDING
+    RUN_TEST(GIVEN_SOCKET_SENDING_state_WHEN_socket_tick_called_AND_esp_send_not_complete_THEN_state_stays_the_same);
+    RUN_TEST(GIVEN_SOCKET_SENDING_state_WHEN_socket_tick_called_AND_esp_send_status_not_ok_THEN_state_transitions_to_SOCKET_IDLE);
+    RUN_TEST(GIVEN_SOCKET_SENDING_state_WHEN_socket_tick_called_AND_esp_send_status_ok_AND_esp_receive_started_THEN_transitions_to_SOCKET_RECEIVING_STATUS);
+    RUN_TEST(GIVEN_SOCKET_SENDING_state_WHEN_socket_tick_called_AND_esp_send_status_ok_AND_esp_receive_busy_THEN_state_stays_the_same);
+    RUN_TEST(GIVEN_SOCKET_SENDING_state_WHEN_socket_tick_called_AND_esp_send_status_ok_AND_esp_receive_rejected_THEN_state_transtions_to_SOCKET_IDLE);
+
+    // SOCKET_RECEIVING_STATUS
+    RUN_TEST(GIVEN_SOCKET_RECEIVING_STATUS_state_WHEN_socket_tick_called_AND_esp_response_not_ready_THEN_state_stays_the_same);
+    RUN_TEST(GIVEN_SOCKET_RECEIVING_STATUS_state_WHEN_socket_tick_called_AND_esp_response_not_ok_THEN_state_transitions_to_SOCKET_IDLE);
+    RUN_TEST(GIVEN_SOCKET_RECEIVING_STATUS_state_WHEN_socket_tick_called_AND_esp_response_ok_AND_received_valid_packet_THEN_state_transtions_to_SOCKET_PROCESSING_STATUS);
+    RUN_TEST(GIVEN_SOCKET_RECEIVING_STATUS_state_WHEN_socket_tick_called_AND_esp_response_ok_AND_received_invalid_packet_THEN_state_transitions_to_SOCKET_IDLE);
 
     return UNITY_END();
 }
@@ -571,4 +608,171 @@ void GIVEN_SOCKET_DISCONNECTING_RECEIVE_state_WHEN_socket_tick_called_AND_esp_re
     TEST_ASSERT_EQUAL_INT16(-1, client.last_received_sequence_number);
     TEST_ASSERT_EQUAL_INT16(-1, client.last_send_sequence_number);
     TEST_ASSERT_EQUAL_UINT8(0, client.sequence_number);
+}
+
+// SOCKET_CONNECTED
+// SOCKET_SENDING
+void GIVEN_SOCKET_SENDING_state_WHEN_socket_tick_called_AND_esp_send_not_complete_THEN_state_stays_the_same()
+{
+    client.state = SOCKET_SENDING;
+    client.connection_state = SOCKET_CONNECTED;
+
+    esp32_is_send_complete_fake.return_val = false;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(SOCKET_SENDING, client.state);
+    TEST_ASSERT_EQUAL(SOCKET_CONNECTED, client.connection_state);
+}
+
+void GIVEN_SOCKET_SENDING_state_WHEN_socket_tick_called_AND_esp_send_status_not_ok_THEN_state_transitions_to_SOCKET_IDLE()
+{
+    client.state = SOCKET_SENDING;
+    client.connection_state = SOCKET_CONNECTED;
+
+    esp32_is_send_complete_fake.custom_fake = esp32_is_send_complete_not_ok_status;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(SOCKET_IDLE, client.state);
+    TEST_ASSERT_EQUAL(SOCKET_CONNECTED, client.connection_state);
+}
+
+void GIVEN_SOCKET_SENDING_state_WHEN_socket_tick_called_AND_esp_send_status_ok_AND_esp_receive_started_THEN_transitions_to_SOCKET_RECEIVING_STATUS()
+{
+    client.state = SOCKET_SENDING;
+    client.connection_state = SOCKET_CONNECTED;
+
+    esp32_is_send_complete_fake.custom_fake = esp32_is_send_complete_ok_status;
+    esp32_receive_bin_response_fake.return_val = ESP32_TASK_STARTED;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(SOCKET_RECEIVING_STATUS, client.state);
+    TEST_ASSERT_EQUAL(SOCKET_CONNECTED, client.connection_state);
+}
+
+void GIVEN_SOCKET_SENDING_state_WHEN_socket_tick_called_AND_esp_send_status_ok_AND_esp_receive_busy_THEN_state_stays_the_same()
+{
+    client.state = SOCKET_SENDING;
+    client.connection_state = SOCKET_CONNECTED;
+
+    esp32_is_send_complete_fake.custom_fake = esp32_is_send_complete_ok_status;
+    esp32_receive_bin_response_fake.return_val = ESP32_TASK_BUSY;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(SOCKET_SENDING, client.state);
+    TEST_ASSERT_EQUAL(SOCKET_CONNECTED, client.connection_state);
+}
+
+void GIVEN_SOCKET_SENDING_state_WHEN_socket_tick_called_AND_esp_send_status_ok_AND_esp_receive_rejected_THEN_state_transtions_to_SOCKET_IDLE()
+{
+    client.state = SOCKET_SENDING;
+    client.connection_state = SOCKET_CONNECTED;
+
+    esp32_is_send_complete_fake.custom_fake = esp32_is_send_complete_ok_status;
+    esp32_receive_bin_response_fake.return_val = ESP32_TASK_REJECTED;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(SOCKET_IDLE, client.state);
+    TEST_ASSERT_EQUAL(SOCKET_CONNECTED, client.connection_state);
+}
+
+// SOCKET_RECEIVING_STATUS
+void GIVEN_SOCKET_RECEIVING_STATUS_state_WHEN_socket_tick_called_AND_esp_response_not_ready_THEN_state_stays_the_same()
+{
+    client.state = SOCKET_RECEIVING_STATUS;
+    client.connection_state = SOCKET_CONNECTED;
+
+    esp32_is_response_ready_fake.return_val = false;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(SOCKET_RECEIVING_STATUS, client.state);
+    TEST_ASSERT_EQUAL(SOCKET_CONNECTED, client.connection_state);
+}
+
+void GIVEN_SOCKET_RECEIVING_STATUS_state_WHEN_socket_tick_called_AND_esp_response_not_ok_THEN_state_transitions_to_SOCKET_IDLE()
+{
+    client.state = SOCKET_RECEIVING_STATUS;
+    client.connection_state = SOCKET_CONNECTED;
+
+    esp32_is_response_ready_fake.custom_fake = esp32_is_response_ready_status_not_ok;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(SOCKET_IDLE, client.state);
+    TEST_ASSERT_EQUAL(SOCKET_CONNECTED, client.connection_state);
+}
+
+static uint8_t mock_response[] = {
+    0xca,
+    0xfe,
+    0xba,
+    0xbe
+};
+
+static uint8_t mock_packet_data[] = {
+    0xaa,
+    0xbb,
+    0xcc,
+    0xdd
+};
+static uint16_t mock_packet_data_length = sizeof(mock_packet_data) / sizeof(mock_packet_data[0]);
+
+static bool esp32_get_ack_packet_response(Esp32 *esp32, uint8_t **response, uint16_t *response_length)
+{
+    if(response) {
+        *response = mock_response;
+    }
+
+    if(response_length) {
+        *response_length = sizeof(mock_response);
+    }
+
+    return true;
+}
+
+static bool valid_ack_packet_from_bytes_mock(uint8_t *bytes, const uint16_t length, Packet *packet) 
+{
+    packet->sync_bytes = PACKET_SYNC_BYTES;
+    packet->type = ACK;
+    packet->sequence_number = 5;
+    packet->length = 0;
+    packet->data = NULL;
+    packet->crc = 0xfefe;
+
+    return true;
+}
+
+void GIVEN_SOCKET_RECEIVING_STATUS_state_WHEN_socket_tick_called_AND_esp_response_ok_AND_received_valid_packet_THEN_state_transtions_to_SOCKET_PROCESSING_STATUS()
+{
+    client.state = SOCKET_RECEIVING_STATUS;
+    client.connection_state = SOCKET_CONNECTED;
+
+    esp32_is_response_ready_fake.custom_fake = esp32_is_response_ready_status_ok;
+    esp32_get_response_fake.custom_fake = esp32_get_ack_packet_response;
+    packet_from_bytes_fake.custom_fake = valid_ack_packet_from_bytes_mock;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(SOCKET_PROCESSING_STATUS, client.state);
+    TEST_ASSERT_EQUAL(SOCKET_CONNECTED, client.connection_state);
+}
+
+void GIVEN_SOCKET_RECEIVING_STATUS_state_WHEN_socket_tick_called_AND_esp_response_ok_AND_received_invalid_packet_THEN_state_transitions_to_SOCKET_IDLE() 
+{
+    client.state = SOCKET_RECEIVING_STATUS;
+    client.connection_state = SOCKET_CONNECTED;
+
+    esp32_is_response_ready_fake.custom_fake = esp32_is_response_ready_status_ok;
+    esp32_get_response_fake.custom_fake = esp32_get_ack_packet_response;
+    packet_from_bytes_fake.return_val = false;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(SOCKET_IDLE, client.state);
+    TEST_ASSERT_EQUAL(SOCKET_CONNECTED, client.connection_state);
 }

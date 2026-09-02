@@ -52,7 +52,7 @@ static void send_status_packet(SocketClient *client, PacketType type, uint8_t se
 
 static void handle_connected_state(SocketClient *client)
 {
-    if(!client || client->connection_state != SOCKET_CONNECTED) return;
+    if(!client || !socket_is_connected(client)) return;
 
     switch(client->state) {
         case SOCKET_SENDING:
