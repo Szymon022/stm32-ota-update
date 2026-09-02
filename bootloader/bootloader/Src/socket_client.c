@@ -11,7 +11,7 @@
 
 bool socket_init(SocketClient *client, Esp32 *esp32)
 {
-    if(!client) return false;
+    if(!client || !esp32) return false;
 
     client->esp32 = esp32;
 

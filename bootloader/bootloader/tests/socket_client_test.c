@@ -1,3 +1,4 @@
+#include "esp32.h"
 #include "socket_client.h"
 #include "unity.h"
 #include "fff.h"
@@ -25,7 +26,12 @@ FAKE_VALUE_FUNC(bool, packet_get_type, const Packet *, PacketType *);
 FAKE_VALUE_FUNC(bool, packet_verify_crc, const Packet *);
 FAKE_VALUE_FUNC(uint16_t, packet_get_size, const Packet *);
 
+SocketClient client;
+Esp32 esp32;
+
 void setUp() {
+    socket_init(&client, &esp32);
+
     RESET_FAKE(esp32_init);
     RESET_FAKE(esp32_tick);
     RESET_FAKE(esp32_send_at_command);
@@ -40,9 +46,246 @@ void setUp() {
 void tearDown() {
 }
 
+// socket_init()
+void GIVEN_NULL_ptrs_WHEN_socket_init_called_THEN_false_returned();
+void WHEN_socket_init_called_THEN_true_returned_AND_fields_set_correctly();
+
+// socket_connect()
+void GIVEN_NULL_ptrs_WHEN_socket_connect_called_THEN_SOCKET_TASK_REJECTED_returned();
+void GIVEN_client_in_invalid_state_WHEN_socket_connect_called_THEN_SOCKET_TASK_REJECTED_returned();
+void GIVEN_client_already_connected_WHEN_socket_connect_called_THEN_SOCKET_TASK_REJECTED_returned();
+void WHEN_socket_connect_called_THEN_send_command_set_properly();
+void WHEN_socket_connect_called_AND_scheduled_command_send_THEN_SOCKET_TASK_STARTED_returned_AND_connection_state_set_to_SOCKET_CONNECTING_SEND();
+void WHEN_socket_connect_called_AND_esp_busy_THEN_SOCKET_TASK_BUSY_returned_AND_connection_state_stays_the_same();
+void WHEN_socket_connect_called_AND_esp_rejected_send_THEN_SOCKET_TASK_REJECTED_returned_AND_connection_state_stays_the_same();
+
+// socket_disconnect()
+void GIVEN_NULL_ptr_WHEN_socket_disconnect_called_THEN_SOCKET_TASK_REJECTED_returned();
+void GIVEN_client_in_invalid_state_WHEN_socket_disconnect_called_THEN_SOCKET_TASK_REJECTED_returned();
+void GIVEN_client_already_disconnected_WHEN_socket_disconnect_called_THEN_SOCKET_TASK_REJECTED_returned();
+void GIVEN_SOCKET_CONNECTED_state_WHEN_socket_disconnect_called_AND_scheduled_command_send_THEN_SOCKET_TASK_STARTED_returned_AND_connection_state_set_to_SOCKET_DISCONNECTING_SEND();
+void WHEN_socket_disconnect_called_AND_esp_busy_THEN_SOCKET_TASK_BUSY_returned_AND_connection_state_stays_the_same();
+void WHEN_socket_disconnect_called_AND_esp_rejected_send_THEN_SOCKET_TASK_REJECTED_returned_AND_connection_state_stays_the_same();
+
+// socket_is_connected()
+void GIVEN_NULL_ptr_WHEN_socket_is_connected_called_THEN_false_returned();
+void GIVEN_client_in_SOCKET_CONNECTED_state_WHEN_socket_is_connected_called_THEN_true_returned();
+void GIVEN_client_in_other_than_SOCKET_CONNECTED_state_WHEN_socket_is_connected_called_THEN_false_returned();
+
 int main() {
     UNITY_BEGIN();
 
+    // socket_init()
+    RUN_TEST(GIVEN_NULL_ptrs_WHEN_socket_init_called_THEN_false_returned);
+    RUN_TEST(WHEN_socket_init_called_THEN_true_returned_AND_fields_set_correctly);
+    
+    // socket_connect()
+    RUN_TEST(GIVEN_NULL_ptrs_WHEN_socket_connect_called_THEN_SOCKET_TASK_REJECTED_returned);
+    RUN_TEST(GIVEN_client_in_invalid_state_WHEN_socket_connect_called_THEN_SOCKET_TASK_REJECTED_returned);
+    RUN_TEST(GIVEN_client_already_connected_WHEN_socket_connect_called_THEN_SOCKET_TASK_REJECTED_returned);
+    RUN_TEST(WHEN_socket_connect_called_THEN_send_command_set_properly);
+    RUN_TEST(WHEN_socket_connect_called_AND_scheduled_command_send_THEN_SOCKET_TASK_STARTED_returned_AND_connection_state_set_to_SOCKET_CONNECTING_SEND);
+    RUN_TEST(WHEN_socket_connect_called_AND_esp_busy_THEN_SOCKET_TASK_BUSY_returned_AND_connection_state_stays_the_same);
+    RUN_TEST(WHEN_socket_connect_called_AND_esp_rejected_send_THEN_SOCKET_TASK_REJECTED_returned_AND_connection_state_stays_the_same);
+    
+    // socket_disconnect()
+    RUN_TEST(GIVEN_NULL_ptr_WHEN_socket_disconnect_called_THEN_SOCKET_TASK_REJECTED_returned);
+    RUN_TEST(GIVEN_client_in_invalid_state_WHEN_socket_disconnect_called_THEN_SOCKET_TASK_REJECTED_returned);
+    RUN_TEST(GIVEN_client_already_disconnected_WHEN_socket_disconnect_called_THEN_SOCKET_TASK_REJECTED_returned);
+    RUN_TEST(GIVEN_SOCKET_CONNECTED_state_WHEN_socket_disconnect_called_AND_scheduled_command_send_THEN_SOCKET_TASK_STARTED_returned_AND_connection_state_set_to_SOCKET_DISCONNECTING_SEND);
+    RUN_TEST(WHEN_socket_disconnect_called_AND_esp_busy_THEN_SOCKET_TASK_BUSY_returned_AND_connection_state_stays_the_same);
+    RUN_TEST(WHEN_socket_disconnect_called_AND_esp_rejected_send_THEN_SOCKET_TASK_REJECTED_returned_AND_connection_state_stays_the_same);
+
+    // socket_is_connected()
+    RUN_TEST(GIVEN_NULL_ptr_WHEN_socket_is_connected_called_THEN_false_returned);
+    RUN_TEST(GIVEN_client_in_SOCKET_CONNECTED_state_WHEN_socket_is_connected_called_THEN_true_returned);
+    RUN_TEST(GIVEN_client_in_other_than_SOCKET_CONNECTED_state_WHEN_socket_is_connected_called_THEN_false_returned);
+
     return UNITY_END();
 }
+
+// socket_init()
+void GIVEN_NULL_ptrs_WHEN_socket_init_called_THEN_false_returned()
+{
+    Esp32 esp;
+    SocketClient client;
+    TEST_ASSERT_FALSE(socket_init(NULL, NULL));
+    TEST_ASSERT_FALSE(socket_init(NULL, &esp));
+
+    TEST_ASSERT_FALSE(socket_init(&client, NULL));
+}
+
+void WHEN_socket_init_called_THEN_true_returned_AND_fields_set_correctly()
+{
+    Esp32 esp;
+    SocketClient client;
+
+    TEST_ASSERT_TRUE(socket_init(&client, &esp));
+
+    TEST_ASSERT_EQUAL_PTR(&esp, client.esp32);
+
+    TEST_ASSERT_EQUAL(0, client.resend_counter);
+    TEST_ASSERT_EQUAL_INT16(-1, client.last_received_sequence_number);
+    TEST_ASSERT_EQUAL_INT16(-1, client.last_send_sequence_number);
+    TEST_ASSERT_EQUAL_UINT8(0, client.sequence_number);
+
+    TEST_ASSERT_EQUAL_UINT16(0, client.send_length);
+
+    Packet packet;
+    memset(&packet, 0, sizeof(Packet));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY((uint8_t *)&packet, (uint8_t *)&client.received_packet, sizeof(Packet));
+
+    TEST_ASSERT_EQUAL(SOCKET_DISCONNECTED, client.connection_state);
+    TEST_ASSERT_EQUAL(SOCKET_IDLE, client.state);
+}
+
+// socket_connect()
+void GIVEN_NULL_ptrs_WHEN_socket_connect_called_THEN_SOCKET_TASK_REJECTED_returned()
+{
+    TEST_ASSERT_EQUAL(SOCKET_TASK_REJECTED, socket_connect(NULL, "127.0.0.1", "8080"));
+    TEST_ASSERT_EQUAL(SOCKET_TASK_REJECTED, socket_connect(&client, NULL, "8080"));
+    TEST_ASSERT_EQUAL(SOCKET_TASK_REJECTED, socket_connect(&client, "127.0.0.1", NULL));
+
+    TEST_ASSERT_EQUAL(SOCKET_TASK_REJECTED, socket_connect(NULL, NULL, "8080"));
+    TEST_ASSERT_EQUAL(SOCKET_TASK_REJECTED, socket_connect(NULL, "127.0.0.1", NULL));
+    TEST_ASSERT_EQUAL(SOCKET_TASK_REJECTED, socket_connect(&client, NULL, NULL));
+
+    TEST_ASSERT_EQUAL(SOCKET_TASK_REJECTED, socket_connect(NULL, NULL, NULL));
+}
+
+void GIVEN_client_in_invalid_state_WHEN_socket_connect_called_THEN_SOCKET_TASK_REJECTED_returned()
+{
+    socket_init(&client, &esp32);
+    client.connection_state = SOCKET_DISCONNECTED;
+    client.state = SOCKET_SENDING;
+    TEST_ASSERT_EQUAL(SOCKET_TASK_REJECTED, socket_connect(&client, "127.0.0.1", "8080"));
+}
+
+void GIVEN_client_already_connected_WHEN_socket_connect_called_THEN_SOCKET_TASK_REJECTED_returned()
+{
+    socket_init(&client, &esp32);
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_IDLE;
+    TEST_ASSERT_EQUAL(SOCKET_TASK_REJECTED, socket_connect(&client, "127.0.0.1", "8080"));
+}
+
+void WHEN_socket_connect_called_THEN_send_command_set_properly()
+{
+    socket_connect(&client, "127.0.0.1", "8080");
+
+    uint8_t expected_cmd[] = "AT+CIPSTART=\"TCP\",\"127.0.0.1\",8080\r\n";
+    uint16_t expected_length = sizeof(expected_cmd) - 1;
+
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_cmd, client.send_buffer, expected_length);
+    TEST_ASSERT_EQUAL_UINT16(expected_length, client.send_length);
+}
+
+void WHEN_socket_connect_called_AND_scheduled_command_send_THEN_SOCKET_TASK_STARTED_returned_AND_connection_state_set_to_SOCKET_CONNECTING_SEND()
+{
+    SocketTaskStatus status = socket_connect(&client, "127.0.0.1", "8080");
+
+    TEST_ASSERT_EQUAL(SOCKET_TASK_STARTED, status);
+    TEST_ASSERT_EQUAL(SOCKET_CONNECTING_SEND, client.connection_state);
+}
+
+void WHEN_socket_connect_called_AND_esp_busy_THEN_SOCKET_TASK_BUSY_returned_AND_connection_state_stays_the_same()
+{
+    esp32_send_at_command_fake.return_val = ESP32_TASK_BUSY;
+
+    SocketTaskStatus status = socket_connect(&client, "127.0.0.1", "8080");
+
+    TEST_ASSERT_EQUAL(SOCKET_TASK_BUSY, status);
+    TEST_ASSERT_EQUAL(SOCKET_DISCONNECTED, client.connection_state);
+}
+
+void WHEN_socket_connect_called_AND_esp_rejected_send_THEN_SOCKET_TASK_REJECTED_returned_AND_connection_state_stays_the_same()
+{
+    esp32_send_at_command_fake.return_val = ESP32_TASK_REJECTED;
+
+    SocketTaskStatus status = socket_connect(&client, "127.0.0.1", "8080");
+
+    TEST_ASSERT_EQUAL(SOCKET_TASK_REJECTED, status);
+    TEST_ASSERT_EQUAL(SOCKET_DISCONNECTED, client.connection_state);
+}
+
+// socket_disconnect()
+void GIVEN_NULL_ptr_WHEN_socket_disconnect_called_THEN_SOCKET_TASK_REJECTED_returned()
+{
+    SocketTaskStatus status = socket_disconnect(NULL);
+    TEST_ASSERT_EQUAL(SOCKET_TASK_REJECTED, status);
+}
+void GIVEN_client_in_invalid_state_WHEN_socket_disconnect_called_THEN_SOCKET_TASK_REJECTED_returned()
+{
+    socket_init(&client, &esp32);
+    client.state = SOCKET_RECEIVING;
+    client.connection_state = SOCKET_CONNECTED;
+    TEST_ASSERT_EQUAL(SOCKET_TASK_REJECTED, socket_disconnect(&client));
+}
+
+void GIVEN_client_already_disconnected_WHEN_socket_disconnect_called_THEN_SOCKET_TASK_REJECTED_returned()
+{
+    socket_init(&client, &esp32);
+    client.state = SOCKET_IDLE;
+    client.connection_state = SOCKET_DISCONNECTED;
+    TEST_ASSERT_EQUAL(SOCKET_TASK_REJECTED, socket_disconnect(&client));
+}
+
+void GIVEN_SOCKET_CONNECTED_state_WHEN_socket_disconnect_called_AND_scheduled_command_send_THEN_SOCKET_TASK_STARTED_returned_AND_connection_state_set_to_SOCKET_DISCONNECTING_SEND()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    SocketTaskStatus status = socket_disconnect(&client);
+
+    TEST_ASSERT_EQUAL(SOCKET_TASK_STARTED, status);
+    TEST_ASSERT_EQUAL(SOCKET_DISCONNECTING_SEND, client.connection_state);
+}
+
+void WHEN_socket_disconnect_called_AND_esp_busy_THEN_SOCKET_TASK_BUSY_returned_AND_connection_state_stays_the_same()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    esp32_send_at_command_fake.return_val = ESP32_TASK_BUSY;
+
+    SocketTaskStatus status = socket_disconnect(&client);
+
+    TEST_ASSERT_EQUAL(SOCKET_TASK_BUSY, status);
+    TEST_ASSERT_EQUAL(SOCKET_CONNECTED, client.connection_state);
+}
+void WHEN_socket_disconnect_called_AND_esp_rejected_send_THEN_SOCKET_TASK_REJECTED_returned_AND_connection_state_stays_the_same()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    esp32_send_at_command_fake.return_val = ESP32_TASK_REJECTED;
+
+    SocketTaskStatus status = socket_disconnect(&client);
+
+    TEST_ASSERT_EQUAL(SOCKET_TASK_REJECTED, status);
+    TEST_ASSERT_EQUAL(SOCKET_CONNECTED, client.connection_state);
+}
+
+// socket_is_connected()
+void GIVEN_NULL_ptr_WHEN_socket_is_connected_called_THEN_false_returned()
+{
+    TEST_ASSERT_FALSE(socket_is_connected(NULL));
+}
+
+void GIVEN_client_in_SOCKET_CONNECTED_state_WHEN_socket_is_connected_called_THEN_true_returned()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    TEST_ASSERT_TRUE(socket_is_connected(&client));
+}
+void GIVEN_client_in_other_than_SOCKET_CONNECTED_state_WHEN_socket_is_connected_called_THEN_false_returned()
+{
+    SocketConnectionState connection_states[] = {
+        SOCKET_DISCONNECTED,
+        SOCKET_DISCONNECTING_SEND,
+        SOCKET_DISCONNECTING_RECEIVE,
+        SOCKET_CONNECTING_SEND,
+        SOCKET_CONNECTING_RECEIVE,
+    };
+
+    for(int i = 0; i < 5; i++) {
+        socket_init(&client, &esp32);
+        client.connection_state = connection_states[i];
+        TEST_ASSERT_FALSE(socket_is_connected(&client));
+    }
+}
+
 
