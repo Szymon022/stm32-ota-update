@@ -145,6 +145,18 @@ void GIVEN_SOCKET_RECEIVING_state_WHEN_socket_tick_called_AND_esp_response_not_o
 void GIVEN_SOCKET_RECEIVING_state_WHEN_socket_tick_called_AND_esp_response_ok_AND_failed_to_parse_packet_THEN_state_transitions_to_SOCKET_IDLE();
 void GIVEN_SOCKET_RECEIVING_state_WHEN_socket_tick_called_AND_esp_response_ok_THEN_state_transitions_to_SOCKET_PROCESSING_RECEIVED_PACKET_AND_sets_received_packet();
 
+// SOCKET_PROCESSING_RECEIVED_PACKET
+void GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_crc_invalid_AND_esp_send_busy_THEN_state_stays_the_same();
+void GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_crc_invalid_AND_esp_send_rejected_THEN_state_transitions_to_SOCKET_IDLE();
+void GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_crc_invalid_AND_esp_send_started_THEN_state_transitions_to_SOCKET_RECEIVING();
+void GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_received_packet_not_DATA_THEN_state_transitions_to_SOCKET_RECEIVING();
+void GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_client_last_received_sequence_number_matches_packet_sequence_number_AND_esp_send_scheduled_THEN_state_transitions_to_SOCKET_RECEIVING();
+void GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_client_last_received_sequence_number_matches_packet_sequence_number_AND_esp_send_busy_THEN_state_stays_the_same();
+void GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_client_last_received_sequence_number_matches_packet_sequence_number_AND_esp_send_rejected_THEN_state_transitions_to_SOCKET_IDLE();
+void GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_client_last_received_sequence_number_does_not_match_packet_sequence_number_AND_esp_send_scheduled_THEN_state_transitions_to_SOCKET_IDLE();
+void GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_client_last_received_sequence_number_does_not_match_packet_sequence_number_AND_esp_send_busy_THEN_state_stays_the_same();
+void GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_client_last_received_sequence_number_does_not_match_packet_sequence_number_AND_esp_send_rejected_THEN_state_transitions_to_SOCKET_IDLE();
+
 int main() {
     UNITY_BEGIN();
 
@@ -236,6 +248,18 @@ int main() {
     RUN_TEST(GIVEN_SOCKET_RECEIVING_state_WHEN_socket_tick_called_AND_esp_response_not_ok_THEN_state_transitions_to_SOCKET_IDLE);
     RUN_TEST(GIVEN_SOCKET_RECEIVING_state_WHEN_socket_tick_called_AND_esp_response_ok_AND_failed_to_parse_packet_THEN_state_transitions_to_SOCKET_IDLE);
     RUN_TEST(GIVEN_SOCKET_RECEIVING_state_WHEN_socket_tick_called_AND_esp_response_ok_THEN_state_transitions_to_SOCKET_PROCESSING_RECEIVED_PACKET_AND_sets_received_packet);
+
+    // SOCKET_PROCESSING_RECEIVED_PACKET
+    RUN_TEST(GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_crc_invalid_AND_esp_send_busy_THEN_state_stays_the_same);
+    RUN_TEST(GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_crc_invalid_AND_esp_send_rejected_THEN_state_transitions_to_SOCKET_IDLE);
+    RUN_TEST(GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_crc_invalid_AND_esp_send_started_THEN_state_transitions_to_SOCKET_RECEIVING);
+    RUN_TEST(GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_received_packet_not_DATA_THEN_state_transitions_to_SOCKET_RECEIVING);
+    RUN_TEST(GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_client_last_received_sequence_number_matches_packet_sequence_number_AND_esp_send_scheduled_THEN_state_transitions_to_SOCKET_RECEIVING);
+    RUN_TEST(GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_client_last_received_sequence_number_matches_packet_sequence_number_AND_esp_send_busy_THEN_state_stays_the_same);
+    RUN_TEST(GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_client_last_received_sequence_number_matches_packet_sequence_number_AND_esp_send_rejected_THEN_state_transitions_to_SOCKET_IDLE);
+    RUN_TEST(GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_client_last_received_sequence_number_does_not_match_packet_sequence_number_AND_esp_send_scheduled_THEN_state_transitions_to_SOCKET_IDLE);
+    RUN_TEST(GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_client_last_received_sequence_number_does_not_match_packet_sequence_number_AND_esp_send_busy_THEN_state_stays_the_same);
+    RUN_TEST(GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_client_last_received_sequence_number_does_not_match_packet_sequence_number_AND_esp_send_rejected_THEN_state_transitions_to_SOCKET_IDLE);
 
     return UNITY_END();
 }
@@ -1151,4 +1175,364 @@ void GIVEN_SOCKET_RECEIVING_state_WHEN_socket_tick_called_AND_esp_response_ok_TH
     TEST_ASSERT_EQUAL_PTR(NULL, actual_packet->data);
     TEST_ASSERT_EQUAL(5, actual_packet->sequence_number);
     TEST_ASSERT_EQUAL_UINT16(0xfefe, actual_packet->crc);
+}
+
+static bool status_packet_create(Packet *packet, PacketType type, uint8_t sequence_number)
+{
+    if(!packet) return false;
+
+    packet->sync_bytes = PACKET_SYNC_BYTES;
+    packet->type = type;
+    packet->sequence_number = sequence_number;
+    packet->length = 0;
+    packet->data = NULL;
+    packet->crc = 0xfefe;
+
+    return true;
+}
+
+static uint8_t mock_status_packet_bytes[] = { 0xca, 0xfe, 0xba, 0xbe };
+
+static bool status_packet_to_bytes(const Packet *packet, uint8_t *buffer, uint16_t max_length, uint16_t *actual_length)
+{
+    if(!packet || !buffer) return false;
+
+    memcpy(buffer, mock_status_packet_bytes, sizeof(mock_status_packet_bytes) - 1);
+    *actual_length = sizeof(mock_status_packet_bytes) - 1;
+    return true;
+}
+
+// SOCKET_PROCESSING_RECEIVED_PACKET
+void GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_crc_invalid_AND_esp_send_busy_THEN_state_stays_the_same()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_PROCESSING_RECEIVED_PACKET;
+    client.last_received_sequence_number = 3;
+    client.last_send_sequence_number = 4;
+    client.sequence_number = 5;
+    
+    packet_verify_crc_fake.return_val = false;
+    packet_create_status_fake.custom_fake = status_packet_create;
+    packet_to_bytes_fake.custom_fake = status_packet_to_bytes;
+    esp32_send_binary_fake.return_val = ESP32_TASK_BUSY;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(client.state, SOCKET_PROCESSING_RECEIVED_PACKET);
+    TEST_ASSERT_EQUAL(1, packet_verify_crc_fake.call_count);
+    TEST_ASSERT_EQUAL(1, esp32_send_binary_fake.call_count);
+
+    uint8_t *expected_send_buffer = mock_status_packet_bytes;
+    uint16_t expected_send_length = sizeof(mock_status_packet_bytes) - 1;
+
+    uint8_t *actual_send_buffer = esp32_send_binary_fake.arg1_val;
+    uint16_t actual_send_length = esp32_send_binary_fake.arg2_val;
+
+    TEST_ASSERT_EQUAL(RESEND, packet_create_status_fake.arg1_val);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_send_buffer, client.send_buffer, expected_send_length);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_send_buffer, actual_send_buffer, expected_send_length);
+    TEST_ASSERT_EQUAL_UINT16(expected_send_length, client.send_length);
+    TEST_ASSERT_EQUAL_UINT16(expected_send_length, actual_send_length);
+}
+
+void GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_crc_invalid_AND_esp_send_rejected_THEN_state_transitions_to_SOCKET_IDLE()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_PROCESSING_RECEIVED_PACKET;
+    client.last_received_sequence_number = 3;
+    client.last_send_sequence_number = 4;
+    client.sequence_number = 5;
+    
+    packet_verify_crc_fake.return_val = false;
+    packet_create_status_fake.custom_fake = status_packet_create;
+    packet_to_bytes_fake.custom_fake = status_packet_to_bytes;
+    esp32_send_binary_fake.return_val = ESP32_TASK_REJECTED;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(client.state, SOCKET_IDLE);
+    TEST_ASSERT_EQUAL(1, packet_verify_crc_fake.call_count);
+    TEST_ASSERT_EQUAL(1, esp32_send_binary_fake.call_count);
+
+    uint8_t *expected_send_buffer = mock_status_packet_bytes;
+    uint16_t expected_send_length = sizeof(mock_status_packet_bytes) - 1;
+
+    uint8_t *actual_send_buffer = esp32_send_binary_fake.arg1_val;
+    uint16_t actual_send_length = esp32_send_binary_fake.arg2_val;
+
+    TEST_ASSERT_EQUAL(RESEND, packet_create_status_fake.arg1_val);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_send_buffer, client.send_buffer, expected_send_length);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_send_buffer, actual_send_buffer, expected_send_length);
+    TEST_ASSERT_EQUAL_UINT16(expected_send_length, client.send_length);
+    TEST_ASSERT_EQUAL_UINT16(expected_send_length, actual_send_length);
+}
+
+void GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_crc_invalid_AND_esp_send_started_THEN_state_transitions_to_SOCKET_RECEIVING()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_PROCESSING_RECEIVED_PACKET;
+    client.last_received_sequence_number = 3;
+    client.last_send_sequence_number = 4;
+    client.sequence_number = 5;
+    
+    packet_verify_crc_fake.return_val = false;
+    packet_create_status_fake.custom_fake = status_packet_create;
+    packet_to_bytes_fake.custom_fake = status_packet_to_bytes;
+    esp32_send_binary_fake.return_val = ESP32_TASK_STARTED;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(client.state, SOCKET_RECEIVING);
+    TEST_ASSERT_EQUAL(1, packet_verify_crc_fake.call_count);
+    TEST_ASSERT_EQUAL(1, esp32_send_binary_fake.call_count);
+
+    uint8_t *expected_send_buffer = mock_status_packet_bytes;
+    uint16_t expected_send_length = sizeof(mock_status_packet_bytes) - 1;
+
+    uint8_t *actual_send_buffer = esp32_send_binary_fake.arg1_val;
+    uint16_t actual_send_length = esp32_send_binary_fake.arg2_val;
+
+    TEST_ASSERT_EQUAL(RESEND, packet_create_status_fake.arg1_val);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_send_buffer, client.send_buffer, expected_send_length);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_send_buffer, actual_send_buffer, expected_send_length);
+    TEST_ASSERT_EQUAL_UINT16(expected_send_length, client.send_length);
+    TEST_ASSERT_EQUAL_UINT16(expected_send_length, actual_send_length);
+}
+
+void GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_received_packet_not_DATA_THEN_state_transitions_to_SOCKET_RECEIVING()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_PROCESSING_RECEIVED_PACKET;
+    client.last_received_sequence_number = 3;
+    client.last_send_sequence_number = 4;
+    client.sequence_number = 5;
+
+    client.received_packet.type = ACK;
+    
+    packet_verify_crc_fake.return_val = true;
+    packet_create_status_fake.custom_fake = status_packet_create;
+    packet_to_bytes_fake.custom_fake = status_packet_to_bytes;
+    esp32_send_binary_fake.return_val = ESP32_TASK_STARTED;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(client.state, SOCKET_RECEIVING);
+    TEST_ASSERT_EQUAL(1, packet_verify_crc_fake.call_count);
+    TEST_ASSERT_EQUAL(0, esp32_send_binary_fake.call_count);
+}
+
+void GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_client_last_received_sequence_number_matches_packet_sequence_number_AND_esp_send_scheduled_THEN_state_transitions_to_SOCKET_RECEIVING()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_PROCESSING_RECEIVED_PACKET;
+    client.last_received_sequence_number = 3;
+    client.last_send_sequence_number = 4;
+    client.sequence_number = 5;
+
+    client.received_packet.type = DATA;
+    client.received_packet.sequence_number = 3;
+    
+    packet_verify_crc_fake.return_val = true;
+    packet_create_status_fake.custom_fake = status_packet_create;
+    packet_to_bytes_fake.custom_fake = status_packet_to_bytes;
+    esp32_send_binary_fake.return_val = ESP32_TASK_STARTED;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(client.state, SOCKET_RECEIVING);
+    TEST_ASSERT_EQUAL(1, packet_verify_crc_fake.call_count);
+    TEST_ASSERT_EQUAL(1, esp32_send_binary_fake.call_count);
+    TEST_ASSERT_EQUAL(3, client.last_received_sequence_number);
+
+    uint8_t *expected_send_buffer = mock_status_packet_bytes;
+    uint16_t expected_send_length = sizeof(mock_status_packet_bytes) - 1;
+
+    uint8_t *actual_send_buffer = esp32_send_binary_fake.arg1_val;
+    uint16_t actual_send_length = esp32_send_binary_fake.arg2_val;
+
+    TEST_ASSERT_EQUAL(ACK, packet_create_status_fake.arg1_val);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_send_buffer, client.send_buffer, expected_send_length);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_send_buffer, actual_send_buffer, expected_send_length);
+    TEST_ASSERT_EQUAL_UINT16(expected_send_length, client.send_length);
+    TEST_ASSERT_EQUAL_UINT16(expected_send_length, actual_send_length);
+}
+
+void GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_client_last_received_sequence_number_matches_packet_sequence_number_AND_esp_send_busy_THEN_state_stays_the_same()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_PROCESSING_RECEIVED_PACKET;
+    client.last_received_sequence_number = 3;
+    client.last_send_sequence_number = 4;
+    client.sequence_number = 5;
+
+    client.received_packet.type = DATA;
+    client.received_packet.sequence_number = 3;
+    
+    packet_verify_crc_fake.return_val = true;
+    packet_create_status_fake.custom_fake = status_packet_create;
+    packet_to_bytes_fake.custom_fake = status_packet_to_bytes;
+    esp32_send_binary_fake.return_val = ESP32_TASK_BUSY;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(client.state, SOCKET_PROCESSING_RECEIVED_PACKET);
+    TEST_ASSERT_EQUAL(1, packet_verify_crc_fake.call_count);
+    TEST_ASSERT_EQUAL(1, esp32_send_binary_fake.call_count);
+    TEST_ASSERT_EQUAL(3, client.last_received_sequence_number);
+
+    uint8_t *expected_send_buffer = mock_status_packet_bytes;
+    uint16_t expected_send_length = sizeof(mock_status_packet_bytes) - 1;
+
+    uint8_t *actual_send_buffer = esp32_send_binary_fake.arg1_val;
+    uint16_t actual_send_length = esp32_send_binary_fake.arg2_val;
+
+    TEST_ASSERT_EQUAL(ACK, packet_create_status_fake.arg1_val);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_send_buffer, client.send_buffer, expected_send_length);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_send_buffer, actual_send_buffer, expected_send_length);
+    TEST_ASSERT_EQUAL_UINT16(expected_send_length, client.send_length);
+    TEST_ASSERT_EQUAL_UINT16(expected_send_length, actual_send_length);
+}
+
+void GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_client_last_received_sequence_number_matches_packet_sequence_number_AND_esp_send_rejected_THEN_state_transitions_to_SOCKET_IDLE()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_PROCESSING_RECEIVED_PACKET;
+    client.last_received_sequence_number = 3;
+    client.last_send_sequence_number = 4;
+    client.sequence_number = 5;
+
+    client.received_packet.type = DATA;
+    client.received_packet.sequence_number = 3;
+    
+    packet_verify_crc_fake.return_val = true;
+    packet_create_status_fake.custom_fake = status_packet_create;
+    packet_to_bytes_fake.custom_fake = status_packet_to_bytes;
+    esp32_send_binary_fake.return_val = ESP32_TASK_REJECTED;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(client.state, SOCKET_IDLE);
+    TEST_ASSERT_EQUAL(1, packet_verify_crc_fake.call_count);
+    TEST_ASSERT_EQUAL(1, esp32_send_binary_fake.call_count);
+    TEST_ASSERT_EQUAL(3, client.last_received_sequence_number);
+
+    uint8_t *expected_send_buffer = mock_status_packet_bytes;
+    uint16_t expected_send_length = sizeof(mock_status_packet_bytes) - 1;
+
+    uint8_t *actual_send_buffer = esp32_send_binary_fake.arg1_val;
+    uint16_t actual_send_length = esp32_send_binary_fake.arg2_val;
+
+    TEST_ASSERT_EQUAL(ACK, packet_create_status_fake.arg1_val);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_send_buffer, client.send_buffer, expected_send_length);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_send_buffer, actual_send_buffer, expected_send_length);
+    TEST_ASSERT_EQUAL_UINT16(expected_send_length, client.send_length);
+    TEST_ASSERT_EQUAL_UINT16(expected_send_length, actual_send_length);
+}
+
+void GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_client_last_received_sequence_number_does_not_match_packet_sequence_number_AND_esp_send_scheduled_THEN_state_transitions_to_SOCKET_IDLE()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_PROCESSING_RECEIVED_PACKET;
+    client.last_received_sequence_number = 3;
+    client.last_send_sequence_number = 4;
+    client.sequence_number = 5;
+
+    client.received_packet.type = DATA;
+    client.received_packet.sequence_number = 4;
+    
+    packet_verify_crc_fake.return_val = true;
+    packet_create_status_fake.custom_fake = status_packet_create;
+    packet_to_bytes_fake.custom_fake = status_packet_to_bytes;
+    esp32_send_binary_fake.return_val = ESP32_TASK_STARTED;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(client.state, SOCKET_IDLE);
+    TEST_ASSERT_EQUAL(1, packet_verify_crc_fake.call_count);
+    TEST_ASSERT_EQUAL(1, esp32_send_binary_fake.call_count);
+    TEST_ASSERT_EQUAL(4, client.last_received_sequence_number);
+
+    uint8_t *expected_send_buffer = mock_status_packet_bytes;
+    uint16_t expected_send_length = sizeof(mock_status_packet_bytes) - 1;
+
+    uint8_t *actual_send_buffer = esp32_send_binary_fake.arg1_val;
+    uint16_t actual_send_length = esp32_send_binary_fake.arg2_val;
+
+    TEST_ASSERT_EQUAL(ACK, packet_create_status_fake.arg1_val);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_send_buffer, client.send_buffer, expected_send_length);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_send_buffer, actual_send_buffer, expected_send_length);
+    TEST_ASSERT_EQUAL_UINT16(expected_send_length, client.send_length);
+    TEST_ASSERT_EQUAL_UINT16(expected_send_length, actual_send_length);
+}
+
+void GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_client_last_received_sequence_number_does_not_match_packet_sequence_number_AND_esp_send_busy_THEN_state_stays_the_same()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_PROCESSING_RECEIVED_PACKET;
+    client.last_received_sequence_number = 3;
+    client.last_send_sequence_number = 4;
+    client.sequence_number = 5;
+
+    client.received_packet.type = DATA;
+    client.received_packet.sequence_number = 4;
+    
+    packet_verify_crc_fake.return_val = true;
+    packet_create_status_fake.custom_fake = status_packet_create;
+    packet_to_bytes_fake.custom_fake = status_packet_to_bytes;
+    esp32_send_binary_fake.return_val = ESP32_TASK_BUSY;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(client.state, SOCKET_PROCESSING_RECEIVED_PACKET);
+    TEST_ASSERT_EQUAL(1, packet_verify_crc_fake.call_count);
+    TEST_ASSERT_EQUAL(1, esp32_send_binary_fake.call_count);
+    TEST_ASSERT_EQUAL(4, client.last_received_sequence_number);
+
+    uint8_t *expected_send_buffer = mock_status_packet_bytes;
+    uint16_t expected_send_length = sizeof(mock_status_packet_bytes) - 1;
+
+    uint8_t *actual_send_buffer = esp32_send_binary_fake.arg1_val;
+    uint16_t actual_send_length = esp32_send_binary_fake.arg2_val;
+
+    TEST_ASSERT_EQUAL(ACK, packet_create_status_fake.arg1_val);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_send_buffer, client.send_buffer, expected_send_length);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_send_buffer, actual_send_buffer, expected_send_length);
+    TEST_ASSERT_EQUAL_UINT16(expected_send_length, client.send_length);
+    TEST_ASSERT_EQUAL_UINT16(expected_send_length, actual_send_length);
+}
+
+void GIVEN_SOCKET_PROCESSING_RECEIVED_PACKET_state_WHEN_socket_tick_called_AND_client_last_received_sequence_number_does_not_match_packet_sequence_number_AND_esp_send_rejected_THEN_state_transitions_to_SOCKET_IDLE()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_PROCESSING_RECEIVED_PACKET;
+    client.last_received_sequence_number = 3;
+    client.last_send_sequence_number = 4;
+    client.sequence_number = 5;
+
+    client.received_packet.type = DATA;
+    client.received_packet.sequence_number = 4;
+    
+    packet_verify_crc_fake.return_val = true;
+    packet_create_status_fake.custom_fake = status_packet_create;
+    packet_to_bytes_fake.custom_fake = status_packet_to_bytes;
+    esp32_send_binary_fake.return_val = ESP32_TASK_REJECTED;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(client.state, SOCKET_IDLE);
+    TEST_ASSERT_EQUAL(1, packet_verify_crc_fake.call_count);
+    TEST_ASSERT_EQUAL(1, esp32_send_binary_fake.call_count);
+    TEST_ASSERT_EQUAL(4, client.last_received_sequence_number);
+
+    uint8_t *expected_send_buffer = mock_status_packet_bytes;
+    uint16_t expected_send_length = sizeof(mock_status_packet_bytes) - 1;
+
+    uint8_t *actual_send_buffer = esp32_send_binary_fake.arg1_val;
+    uint16_t actual_send_length = esp32_send_binary_fake.arg2_val;
+
+    TEST_ASSERT_EQUAL(ACK, packet_create_status_fake.arg1_val);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_send_buffer, client.send_buffer, expected_send_length);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_send_buffer, actual_send_buffer, expected_send_length);
+    TEST_ASSERT_EQUAL_UINT16(expected_send_length, client.send_length);
+    TEST_ASSERT_EQUAL_UINT16(expected_send_length, actual_send_length);
 }
