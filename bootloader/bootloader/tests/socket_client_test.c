@@ -1,3 +1,4 @@
+#include "crc.h"
 #include "esp32.h"
 #include "packet_defs.h"
 #include "socket_client.h"
@@ -124,6 +125,19 @@ void GIVEN_SOCKET_RECEIVING_STATUS_state_WHEN_socket_tick_called_AND_esp_respons
 void GIVEN_SOCKET_RECEIVING_STATUS_state_WHEN_socket_tick_called_AND_esp_response_ok_AND_received_invalid_packet_THEN_state_transitions_to_SOCKET_IDLE();
 
 // SOCKET_PROCESSING_STATUS
+void GIVEN_SOCKET_PROCESSING_STATUS_state_AND_resend_counter_below_limit_WHEN_socket_tick_called_AND_crc_is_valid_AND_packet_type_RESEND_THEN_schedules_resend_of_last_send_packet_AND_transitions_to_SOCKET_SENDING_STATE_and_increments_resend_counter();
+void GIVEN_SOCKET_PROCESSING_STATUS_state_AND_resend_counter_below_limit_WHEN_socket_tick_called_AND_crc_is_valid_AND_packet_type_RESEND_AND_esp_busy_THEN_state_stays_the_same_AND_resend_counter_not_incremented();
+void GIVEN_SOCKET_PROCESSING_STATUS_state_AND_resend_counter_below_limit_WHEN_socket_tick_called_AND_crc_is_valid_AND_packet_type_RESEND_AND_esp_rejected_send_THEN_state_transtions_to_SOCKET_IDLE_AND_resend_counter_not_incremented();
+void GIVEN_SOCKET_PROCESSING_STATUS_state_AND_resend_counter_hit_limit_WHEN_socket_tick_called_AND_crc_is_valid_AND_packet_type_RESEND_THEN_state_transtions_to_SOCKET_IDLE_AND_resend_counter_not_incremented();
+
+void GIVEN_SOCKET_PROCESSING_STATUS_state_AND_resend_counter_below_limit_WHEN_socket_tick_called_AND_crc_is_invalid_THEN_schedules_resend_of_last_send_packet_AND_transitions_to_SOCKET_SENDING_STATE_and_increments_resend_counter();
+void GIVEN_SOCKET_PROCESSING_STATUS_state_AND_resend_counter_below_limit_WHEN_socket_tick_called_AND_crc_is_invalid_AND_esp_busy_THEN_state_stays_the_same_AND_resend_counter_not_incremented();
+void GIVEN_SOCKET_PROCESSING_STATUS_state_AND_resend_counter_below_limit_WHEN_socket_tick_called_AND_crc_is_invalid_AND_esp_rejected_send_THEN_state_transtions_to_SOCKET_IDLE_AND_resend_counter_not_incremented();
+void GIVEN_SOCKET_PROCESSING_STATUS_state_AND_resend_counter_hit_limit_WHEN_socket_tick_called_AND_crc_is_invalid_THEN_state_transtions_to_SOCKET_IDLE_AND_resend_counter_not_incremented();
+
+void GIVEN_SOCKET_PROCESSING_STATUS_state_WHEN_socket_tick_called_AND_crc_is_valid_AND_packet_is_not_ACK_THEN_state_transitions_to_SOCKET_RECEIVE_STATUS();
+void GIVEN_SOCKET_PROCESSING_STATUS_state_WHEN_socket_tick_called_AND_crc_is_valid_AND_packet_is_ACK_AND_packet_sequence_number_matches_client_sequence_number_THEN_state_transitions_to_SOCKET_IDLE_AND_sequence_number_not_incremented();
+void GIVEN_SOCKET_PROCESSING_STATUS_state_WHEN_socket_tick_called_AND_crc_is_valid_AND_packet_is_ACK_AND_packet_sequence_number_does_not_match_client_sequence_number_THEN_state_transitions_to_SOCKET_RECEIVING_STATUS_AND_sequence_number_not_incremented();
 
 int main() {
     UNITY_BEGIN();
@@ -195,6 +209,21 @@ int main() {
     RUN_TEST(GIVEN_SOCKET_RECEIVING_STATUS_state_WHEN_socket_tick_called_AND_esp_response_not_ok_THEN_state_transitions_to_SOCKET_IDLE);
     RUN_TEST(GIVEN_SOCKET_RECEIVING_STATUS_state_WHEN_socket_tick_called_AND_esp_response_ok_AND_received_valid_packet_THEN_state_transtions_to_SOCKET_PROCESSING_STATUS);
     RUN_TEST(GIVEN_SOCKET_RECEIVING_STATUS_state_WHEN_socket_tick_called_AND_esp_response_ok_AND_received_invalid_packet_THEN_state_transitions_to_SOCKET_IDLE);
+
+    // SOCKET_PROCESSING_STATUS
+    RUN_TEST(GIVEN_SOCKET_PROCESSING_STATUS_state_AND_resend_counter_below_limit_WHEN_socket_tick_called_AND_crc_is_valid_AND_packet_type_RESEND_THEN_schedules_resend_of_last_send_packet_AND_transitions_to_SOCKET_SENDING_STATE_and_increments_resend_counter);
+    RUN_TEST(GIVEN_SOCKET_PROCESSING_STATUS_state_AND_resend_counter_below_limit_WHEN_socket_tick_called_AND_crc_is_valid_AND_packet_type_RESEND_AND_esp_busy_THEN_state_stays_the_same_AND_resend_counter_not_incremented);
+    RUN_TEST(GIVEN_SOCKET_PROCESSING_STATUS_state_AND_resend_counter_below_limit_WHEN_socket_tick_called_AND_crc_is_valid_AND_packet_type_RESEND_AND_esp_rejected_send_THEN_state_transtions_to_SOCKET_IDLE_AND_resend_counter_not_incremented);
+    RUN_TEST(GIVEN_SOCKET_PROCESSING_STATUS_state_AND_resend_counter_hit_limit_WHEN_socket_tick_called_AND_crc_is_valid_AND_packet_type_RESEND_THEN_state_transtions_to_SOCKET_IDLE_AND_resend_counter_not_incremented);
+
+    RUN_TEST(GIVEN_SOCKET_PROCESSING_STATUS_state_AND_resend_counter_below_limit_WHEN_socket_tick_called_AND_crc_is_invalid_THEN_schedules_resend_of_last_send_packet_AND_transitions_to_SOCKET_SENDING_STATE_and_increments_resend_counter);
+    RUN_TEST(GIVEN_SOCKET_PROCESSING_STATUS_state_AND_resend_counter_below_limit_WHEN_socket_tick_called_AND_crc_is_invalid_AND_esp_busy_THEN_state_stays_the_same_AND_resend_counter_not_incremented);
+    RUN_TEST(GIVEN_SOCKET_PROCESSING_STATUS_state_AND_resend_counter_below_limit_WHEN_socket_tick_called_AND_crc_is_invalid_AND_esp_rejected_send_THEN_state_transtions_to_SOCKET_IDLE_AND_resend_counter_not_incremented);
+    RUN_TEST(GIVEN_SOCKET_PROCESSING_STATUS_state_AND_resend_counter_hit_limit_WHEN_socket_tick_called_AND_crc_is_invalid_THEN_state_transtions_to_SOCKET_IDLE_AND_resend_counter_not_incremented);
+
+    RUN_TEST(GIVEN_SOCKET_PROCESSING_STATUS_state_WHEN_socket_tick_called_AND_crc_is_valid_AND_packet_is_not_ACK_THEN_state_transitions_to_SOCKET_RECEIVE_STATUS);
+    RUN_TEST(GIVEN_SOCKET_PROCESSING_STATUS_state_WHEN_socket_tick_called_AND_crc_is_valid_AND_packet_is_ACK_AND_packet_sequence_number_matches_client_sequence_number_THEN_state_transitions_to_SOCKET_IDLE_AND_sequence_number_not_incremented);
+    RUN_TEST(GIVEN_SOCKET_PROCESSING_STATUS_state_WHEN_socket_tick_called_AND_crc_is_valid_AND_packet_is_ACK_AND_packet_sequence_number_does_not_match_client_sequence_number_THEN_state_transitions_to_SOCKET_RECEIVING_STATUS_AND_sequence_number_not_incremented);
 
     return UNITY_END();
 }
@@ -775,4 +804,269 @@ void GIVEN_SOCKET_RECEIVING_STATUS_state_WHEN_socket_tick_called_AND_esp_respons
 
     TEST_ASSERT_EQUAL(SOCKET_IDLE, client.state);
     TEST_ASSERT_EQUAL(SOCKET_CONNECTED, client.connection_state);
+}
+
+// SOCKET_PROCESSING_STATUS
+void GIVEN_SOCKET_PROCESSING_STATUS_state_AND_resend_counter_below_limit_WHEN_socket_tick_called_AND_crc_is_valid_AND_packet_type_RESEND_THEN_schedules_resend_of_last_send_packet_AND_transitions_to_SOCKET_SENDING_STATE_and_increments_resend_counter()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_PROCESSING_STATUS;
+    client.resend_counter = MAX_RESEND_COUNT;
+    client.last_received_sequence_number = 3;
+    client.last_send_sequence_number = 4;
+
+    client.received_packet.type = RESEND;
+    client.received_packet.sequence_number = 4;
+
+    packet_verify_crc_fake.return_val = true;
+    esp32_send_binary_fake.return_val = ESP32_TASK_STARTED;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL_PTR(&client.received_packet, packet_verify_crc_fake.arg0_val);
+    TEST_ASSERT_EQUAL(client.state, SOCKET_SENDING);
+    TEST_ASSERT_EQUAL(1, esp32_send_binary_fake.call_count);
+    TEST_ASSERT_EQUAL_UINT8(MAX_RESEND_COUNT + 1, client.resend_counter);
+    TEST_ASSERT_EQUAL_INT16(3, client.last_received_sequence_number);
+    TEST_ASSERT_EQUAL_INT16(4, client.last_send_sequence_number);
+}
+
+void GIVEN_SOCKET_PROCESSING_STATUS_state_AND_resend_counter_below_limit_WHEN_socket_tick_called_AND_crc_is_valid_AND_packet_type_RESEND_AND_esp_busy_THEN_state_stays_the_same_AND_resend_counter_not_incremented()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_PROCESSING_STATUS;
+    client.resend_counter = MAX_RESEND_COUNT;
+    client.last_received_sequence_number = 3;
+    client.last_send_sequence_number = 4;
+
+    client.received_packet.type = RESEND;
+    client.received_packet.sequence_number = 4;
+
+    packet_verify_crc_fake.return_val = true;
+    esp32_send_binary_fake.return_val = ESP32_TASK_BUSY;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL_PTR(&client.received_packet, packet_verify_crc_fake.arg0_val);
+    TEST_ASSERT_EQUAL(client.state, SOCKET_PROCESSING_STATUS);
+    TEST_ASSERT_EQUAL(1, esp32_send_binary_fake.call_count);
+    TEST_ASSERT_EQUAL_UINT8(MAX_RESEND_COUNT, client.resend_counter);
+    TEST_ASSERT_EQUAL_INT16(3, client.last_received_sequence_number);
+    TEST_ASSERT_EQUAL_INT16(4, client.last_send_sequence_number);
+}
+
+void GIVEN_SOCKET_PROCESSING_STATUS_state_AND_resend_counter_below_limit_WHEN_socket_tick_called_AND_crc_is_valid_AND_packet_type_RESEND_AND_esp_rejected_send_THEN_state_transtions_to_SOCKET_IDLE_AND_resend_counter_not_incremented()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_PROCESSING_STATUS;
+    client.resend_counter = MAX_RESEND_COUNT;
+    client.last_received_sequence_number = 3;
+    client.last_send_sequence_number = 4;
+
+    client.received_packet.type = RESEND;
+    client.received_packet.sequence_number = 4;
+
+    packet_verify_crc_fake.return_val = true;
+    esp32_send_binary_fake.return_val = ESP32_TASK_REJECTED;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL_PTR(&client.received_packet, packet_verify_crc_fake.arg0_val);
+    TEST_ASSERT_EQUAL(client.state, SOCKET_IDLE);
+    TEST_ASSERT_EQUAL(1, esp32_send_binary_fake.call_count);
+    TEST_ASSERT_EQUAL_UINT8(MAX_RESEND_COUNT, client.resend_counter);
+    TEST_ASSERT_EQUAL_INT16(3, client.last_received_sequence_number);
+    TEST_ASSERT_EQUAL_INT16(4, client.last_send_sequence_number);
+}
+
+void GIVEN_SOCKET_PROCESSING_STATUS_state_AND_resend_counter_hit_limit_WHEN_socket_tick_called_AND_crc_is_valid_AND_packet_type_RESEND_THEN_state_transtions_to_SOCKET_IDLE_AND_resend_counter_not_incremented()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_PROCESSING_STATUS;
+    client.resend_counter = MAX_RESEND_COUNT + 1;
+    client.last_received_sequence_number = 3;
+    client.last_send_sequence_number = 4;
+
+    client.received_packet.type = RESEND;
+    client.received_packet.sequence_number = 4;
+
+    packet_verify_crc_fake.return_val = true;
+    esp32_send_binary_fake.return_val = ESP32_TASK_STARTED;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL_PTR(&client.received_packet, packet_verify_crc_fake.arg0_val);
+    TEST_ASSERT_EQUAL(client.state, SOCKET_IDLE);
+    TEST_ASSERT_EQUAL(0, esp32_send_binary_fake.call_count);
+    TEST_ASSERT_EQUAL_UINT8(MAX_RESEND_COUNT + 1, client.resend_counter);
+    TEST_ASSERT_EQUAL_INT16(3, client.last_received_sequence_number);
+    TEST_ASSERT_EQUAL_INT16(4, client.last_send_sequence_number);
+}
+
+void GIVEN_SOCKET_PROCESSING_STATUS_state_AND_resend_counter_below_limit_WHEN_socket_tick_called_AND_crc_is_invalid_THEN_schedules_resend_of_last_send_packet_AND_transitions_to_SOCKET_SENDING_STATE_and_increments_resend_counter()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_PROCESSING_STATUS;
+    client.resend_counter = MAX_RESEND_COUNT;
+    client.last_received_sequence_number = 3;
+    client.last_send_sequence_number = 4;
+
+    client.received_packet.type = RESEND;
+    client.received_packet.sequence_number = 4;
+
+    packet_verify_crc_fake.return_val = false;
+    esp32_send_binary_fake.return_val = ESP32_TASK_STARTED;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL_PTR(&client.received_packet, packet_verify_crc_fake.arg0_val);
+    TEST_ASSERT_EQUAL(client.state, SOCKET_SENDING);
+    TEST_ASSERT_EQUAL(1, esp32_send_binary_fake.call_count);
+    TEST_ASSERT_EQUAL_UINT8(MAX_RESEND_COUNT + 1, client.resend_counter);
+    TEST_ASSERT_EQUAL_INT16(3, client.last_received_sequence_number);
+    TEST_ASSERT_EQUAL_INT16(4, client.last_send_sequence_number);
+}
+
+void GIVEN_SOCKET_PROCESSING_STATUS_state_AND_resend_counter_below_limit_WHEN_socket_tick_called_AND_crc_is_invalid_AND_esp_busy_THEN_state_stays_the_same_AND_resend_counter_not_incremented()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_PROCESSING_STATUS;
+    client.resend_counter = MAX_RESEND_COUNT;
+    client.last_received_sequence_number = 3;
+    client.last_send_sequence_number = 4;
+
+    client.received_packet.type = RESEND;
+    client.received_packet.sequence_number = 4;
+
+    packet_verify_crc_fake.return_val = false;
+    esp32_send_binary_fake.return_val = ESP32_TASK_BUSY;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL_PTR(&client.received_packet, packet_verify_crc_fake.arg0_val);
+    TEST_ASSERT_EQUAL(client.state, SOCKET_PROCESSING_STATUS);
+    TEST_ASSERT_EQUAL(1, esp32_send_binary_fake.call_count);
+    TEST_ASSERT_EQUAL_UINT8(MAX_RESEND_COUNT, client.resend_counter);
+    TEST_ASSERT_EQUAL_INT16(3, client.last_received_sequence_number);
+    TEST_ASSERT_EQUAL_INT16(4, client.last_send_sequence_number);
+}
+
+void GIVEN_SOCKET_PROCESSING_STATUS_state_AND_resend_counter_below_limit_WHEN_socket_tick_called_AND_crc_is_invalid_AND_esp_rejected_send_THEN_state_transtions_to_SOCKET_IDLE_AND_resend_counter_not_incremented()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_PROCESSING_STATUS;
+    client.resend_counter = MAX_RESEND_COUNT;
+    client.last_received_sequence_number = 3;
+    client.last_send_sequence_number = 4;
+
+    client.received_packet.type = RESEND;
+    client.received_packet.sequence_number = 4;
+
+    packet_verify_crc_fake.return_val = false;
+    esp32_send_binary_fake.return_val = ESP32_TASK_REJECTED;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL_PTR(&client.received_packet, packet_verify_crc_fake.arg0_val);
+    TEST_ASSERT_EQUAL(client.state, SOCKET_IDLE);
+    TEST_ASSERT_EQUAL(1, esp32_send_binary_fake.call_count);
+    TEST_ASSERT_EQUAL_UINT8(MAX_RESEND_COUNT, client.resend_counter);
+    TEST_ASSERT_EQUAL_INT16(3, client.last_received_sequence_number);
+    TEST_ASSERT_EQUAL_INT16(4, client.last_send_sequence_number);
+}
+
+void GIVEN_SOCKET_PROCESSING_STATUS_state_AND_resend_counter_hit_limit_WHEN_socket_tick_called_AND_crc_is_invalid_THEN_state_transtions_to_SOCKET_IDLE_AND_resend_counter_not_incremented()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_PROCESSING_STATUS;
+    client.resend_counter = MAX_RESEND_COUNT + 1;
+    client.last_received_sequence_number = 3;
+    client.last_send_sequence_number = 4;
+
+    client.received_packet.type = RESEND;
+    client.received_packet.sequence_number = 4;
+
+    packet_verify_crc_fake.return_val = false;
+    esp32_send_binary_fake.return_val = ESP32_TASK_REJECTED;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL_PTR(&client.received_packet, packet_verify_crc_fake.arg0_val);
+    TEST_ASSERT_EQUAL(client.state, SOCKET_IDLE);
+    TEST_ASSERT_EQUAL(0, esp32_send_binary_fake.call_count);
+    TEST_ASSERT_EQUAL_UINT8(MAX_RESEND_COUNT + 1, client.resend_counter);
+    TEST_ASSERT_EQUAL_INT16(3, client.last_received_sequence_number);
+    TEST_ASSERT_EQUAL_INT16(4, client.last_send_sequence_number);
+}
+
+void GIVEN_SOCKET_PROCESSING_STATUS_state_WHEN_socket_tick_called_AND_crc_is_valid_AND_packet_is_not_ACK_THEN_state_transitions_to_SOCKET_RECEIVE_STATUS()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_PROCESSING_STATUS;
+    client.resend_counter = MAX_RESEND_COUNT;
+    client.last_received_sequence_number = 3;
+    client.last_send_sequence_number = 4;
+
+    client.received_packet.type = DATA;
+    client.received_packet.sequence_number = 4;
+
+    packet_verify_crc_fake.return_val = true;
+    esp32_send_binary_fake.return_val = ESP32_TASK_STARTED;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL_PTR(&client.received_packet, packet_verify_crc_fake.arg0_val);
+    TEST_ASSERT_EQUAL(client.state, SOCKET_RECEIVING_STATUS);
+    TEST_ASSERT_EQUAL(0, esp32_send_binary_fake.call_count);
+    TEST_ASSERT_EQUAL_UINT8(MAX_RESEND_COUNT, client.resend_counter);
+    TEST_ASSERT_EQUAL_INT16(3, client.last_received_sequence_number);
+    TEST_ASSERT_EQUAL_INT16(4, client.last_send_sequence_number);
+}
+
+void GIVEN_SOCKET_PROCESSING_STATUS_state_WHEN_socket_tick_called_AND_crc_is_valid_AND_packet_is_ACK_AND_packet_sequence_number_matches_client_sequence_number_THEN_state_transitions_to_SOCKET_IDLE_AND_sequence_number_not_incremented()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_PROCESSING_STATUS;
+    client.resend_counter = MAX_RESEND_COUNT;
+    client.last_received_sequence_number = 3;
+    client.last_send_sequence_number = 4;
+
+    client.received_packet.type = ACK;
+    client.received_packet.sequence_number = 4;
+
+    packet_verify_crc_fake.return_val = true;
+    esp32_send_binary_fake.return_val = ESP32_TASK_STARTED;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL_PTR(&client.received_packet, packet_verify_crc_fake.arg0_val);
+    TEST_ASSERT_EQUAL(client.state, SOCKET_IDLE);
+    TEST_ASSERT_EQUAL(0, esp32_send_binary_fake.call_count);
+    TEST_ASSERT_EQUAL_UINT8(MAX_RESEND_COUNT, client.resend_counter);
+    TEST_ASSERT_EQUAL_INT16(3, client.last_received_sequence_number);
+    TEST_ASSERT_EQUAL_INT16(4, client.last_send_sequence_number);
+}
+
+void GIVEN_SOCKET_PROCESSING_STATUS_state_WHEN_socket_tick_called_AND_crc_is_valid_AND_packet_is_ACK_AND_packet_sequence_number_does_not_match_client_sequence_number_THEN_state_transitions_to_SOCKET_RECEIVING_STATUS_AND_sequence_number_not_incremented()
+{
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_PROCESSING_STATUS;
+    client.resend_counter = MAX_RESEND_COUNT;
+    client.last_received_sequence_number = 3;
+    client.last_send_sequence_number = 4;
+
+    client.received_packet.type = ACK;
+    client.received_packet.sequence_number = 3;
+
+    packet_verify_crc_fake.return_val = true;
+    esp32_send_binary_fake.return_val = ESP32_TASK_STARTED;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL_PTR(&client.received_packet, packet_verify_crc_fake.arg0_val);
+    TEST_ASSERT_EQUAL(client.state, SOCKET_RECEIVING_STATUS);
+    TEST_ASSERT_EQUAL(0, esp32_send_binary_fake.call_count);
+    TEST_ASSERT_EQUAL_UINT8(MAX_RESEND_COUNT, client.resend_counter);
+    TEST_ASSERT_EQUAL_INT16(3, client.last_received_sequence_number);
+    TEST_ASSERT_EQUAL_INT16(4, client.last_send_sequence_number);
 }
