@@ -58,7 +58,7 @@ static bool has_sync_bytes(const uint8_t *bytes, const uint16_t length, uint16_t
     uint16_t i;
     uint16_t sync_bytes;
     for(i = 0; i < length - 1; i++) {
-        sync_bytes = *(uint16_t *)(bytes + i);
+        sync_bytes = (uint16_t)(bytes[i] | (bytes[i + 1] << 8));
         if(sync_bytes == PACKET_SYNC_BYTES) {
             found = true; 
             break;
@@ -137,7 +137,9 @@ bool packet_to_bytes(const Packet *packet, uint8_t *bytes, uint16_t max_length, 
     bytes[write_offset++] = length_bytes[0];
     bytes[write_offset++] = length_bytes[1];
 
-    memcpy(&bytes[write_offset] , packet->data, packet->length);
+    if(packet->data) {
+        memcpy(&bytes[write_offset] , packet->data, packet->length);
+    }
     write_offset += packet->length;
 
     uint8_t *crc_bytes = (uint8_t *)(&packet->crc);

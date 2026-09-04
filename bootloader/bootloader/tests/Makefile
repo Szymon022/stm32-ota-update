@@ -1,4 +1,4 @@
-CC_FLAGS = -Wall
+CC_FLAGS = -Wall -fsanitize=undefined,address
 CC_DEFINES = -DUNITY_OUTPUT_COLOR
 CC = gcc $(CC_FLAGS) $(CC_DEFINES)
 

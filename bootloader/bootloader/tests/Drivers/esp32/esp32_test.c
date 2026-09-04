@@ -543,6 +543,8 @@ static bool is_response_available_error_payload(const SerialModem *modem, uint16
 void GIVEN_ESP32_AT_RECEIVING_BIN_state_WHEN_esp32_tick_called_AND_response_ok_THEN_transitions_to_ESP32_AT_IDLE() {
     esp32_init(&esp, &dummy_modem);
     esp.at_state = ESP32_AT_RECEIVING_BIN;
+    const char ipd_response[] = "+IPD,8:cafebabe";
+    memcpy(&esp.response_buffer, ipd_response, sizeof(ipd_response));
 
     serial_modem_is_response_available_fake.custom_fake = is_response_available_bin_payload;
 
