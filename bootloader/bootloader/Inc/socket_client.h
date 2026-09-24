@@ -12,8 +12,10 @@
 typedef enum {
     SOCKET_IDLE,
     SOCKET_SENDING,
+    SOCKET_SENDING_STATUS,
     SOCKET_RECEIVING_STATUS,
     SOCKET_PROCESSING_STATUS,
+    SOCKET_START_RECEIVING,
     SOCKET_RECEIVING,
     SOCKET_PROCESSING_RECEIVED_PACKET,
     SOCKET_ERROR
@@ -48,6 +50,7 @@ typedef struct {
 
     uint8_t send_buffer[MAX_BUFFER_LENGTH];
     uint16_t send_length;
+    SocketState on_status_send;
 
     Packet received_packet;
     SocketStatus response_status;

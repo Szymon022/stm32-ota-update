@@ -45,7 +45,8 @@ static void send_status_packet(SocketClient *client, PacketType type, uint8_t se
 
     Esp32TaskStatus status = esp32_send_binary(client->esp32, client->send_buffer, client->send_length);
     if(status == ESP32_TASK_STARTED) {
-        client->state = on_success;
+        client->state = SOCKET_SENDING_STATUS;
+        client->on_status_send = on_success;
     } else if(status == ESP32_TASK_REJECTED) {
         client->state = on_error;
     }
@@ -178,7 +179,7 @@ static void handle_connected_state(SocketClient *client)
         {
             Packet *packet = &client->received_packet;
             if(!packet_verify_crc(packet)) {
-                send_status_packet(client, RESEND, 0, SOCKET_IDLE, SOCKET_RECEIVING);
+                send_status_packet(client, RESEND, 0, /*on_error=*/SOCKET_IDLE, /*on_success=*/SOCKET_START_RECEIVING);
                 break;
             } 
 
@@ -191,7 +192,7 @@ static void handle_connected_state(SocketClient *client)
 
             // Hadling reception of old packet: server didn't get last ACK - resend it with exact same sequence number.
             if(packet->sequence_number == client->last_received_sequence_number) {
-                send_status_packet(client, ACK, packet->sequence_number, /*on_error*/SOCKET_IDLE, /*on_success*/SOCKET_RECEIVING);
+                send_status_packet(client, ACK, packet->sequence_number, /*on_error*/SOCKET_IDLE, /*on_success*/SOCKET_START_RECEIVING);
                 break;
             }
 
@@ -199,6 +200,35 @@ static void handle_connected_state(SocketClient *client)
             client->last_received_sequence_number = packet->sequence_number;
             send_status_packet(client, ACK, packet->sequence_number, /*on_error*/SOCKET_IDLE, /*on_success*/SOCKET_IDLE);
             client->response_status = SOCKET_STATUS_OK;
+            break;
+        }
+        
+        case SOCKET_SENDING_STATUS:
+        {
+            Esp32SendStatus send_status;
+            if(!esp32_is_send_complete(client->esp32, &send_status)) {
+                break;
+            }
+
+            if(send_status != ESP32_SEND_OK) {
+                client->state = SOCKET_IDLE;
+                break;
+            }
+
+            client->state = client->on_status_send;
+
+            break;
+        }
+        
+        case SOCKET_START_RECEIVING:
+        {
+            Esp32TaskStatus status = esp32_receive_bin_response(client->esp32);
+
+            if(status == ESP32_TASK_STARTED) {
+                client->state = SOCKET_RECEIVING;
+            } else if(status == ESP32_TASK_REJECTED) {
+                client->state = SOCKET_IDLE;
+            }
             break;
         }
 
