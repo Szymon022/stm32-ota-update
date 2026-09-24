@@ -4,23 +4,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "esp32.h"
+#include "socket_client.h"
 
-typedef enum {
-    ESP_CREATED = 0,
-    ESP_WIFI_CONNECTING,
-    ESP_INITIALIZED,
-    ESP_INIT_ERROR
-} EspInitState;
-
-typedef struct {
-    Esp32 *esp;
-    EspInitState state;
-    const char *wifi_ssid;
-    const char *wifi_passwd;
-} EspInit;
-
-void esp_init_tick(EspInit *init);
-bool esp_is_initialized(EspInit *init);
-bool esp_is_init_error(EspInit *init);
+bool esp_disable_echo(Esp32 *esp32);
+bool esp_connect_wifi(Esp32 *esp, const char *wifi_ssid, const char *wifi_passwd);
+bool connect_tcp(SocketClient *client, const char *ip, const char *port);
 
 #endif //ESP32_INIT_H

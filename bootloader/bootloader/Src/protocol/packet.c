@@ -58,6 +58,7 @@ static bool has_sync_bytes(const uint8_t *bytes, const uint16_t length, uint16_t
     uint16_t i;
     uint16_t sync_bytes;
     for(i = 0; i < length - 1; i++) {
+        // sync_bytes = *(uint16_t *)(bytes + i);
         sync_bytes = (uint16_t)(bytes[i] | (bytes[i + 1] << 8));
         if(sync_bytes == PACKET_SYNC_BYTES) {
             found = true; 

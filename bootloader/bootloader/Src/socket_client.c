@@ -20,6 +20,7 @@ bool socket_init(SocketClient *client, Esp32 *esp32)
     client->last_send_sequence_number = -1;
     client->send_length = 0;
     memset(&client->received_packet, 0, sizeof(client->received_packet));
+    client->response_status = SOCKET_STATUS_UNAVAILABLE;
 
     client->resend_counter = 0;
 
@@ -96,6 +97,7 @@ static void handle_connected_state(SocketClient *client)
 
             uint8_t *response;
             uint16_t response_length;
+
             esp32_get_response(client->esp32, &response, &response_length);
 
             if(!packet_from_bytes(response, response_length, &client->received_packet)) {
@@ -196,6 +198,7 @@ static void handle_connected_state(SocketClient *client)
             // Got the packet we wanted - send ack with received sequence number
             client->last_received_sequence_number = packet->sequence_number;
             send_status_packet(client, ACK, packet->sequence_number, /*on_error*/SOCKET_IDLE, /*on_success*/SOCKET_IDLE);
+            client->response_status = SOCKET_STATUS_OK;
             break;
         }
 
@@ -205,6 +208,7 @@ static void handle_connected_state(SocketClient *client)
             break;
         }
     }
+    esp32_tick(client->esp32);
 }
 
 static void handle_send_connection_change(SocketClient *client, SocketConnectionState on_success, SocketConnectionState on_error)
@@ -295,6 +299,7 @@ void socket_tick(SocketClient *client)
             break;
         }
     }
+    esp32_tick(client->esp32);
 }
 
 SocketTaskStatus socket_connect(SocketClient *client, const char *ip, const char *port)
@@ -343,10 +348,12 @@ bool socket_is_connected(const SocketClient *client)
 
 SocketTaskStatus socket_send(SocketClient *client, uint8_t *data, uint16_t length)
 {
-    if(!client || !data || length == 0 || client->state != SOCKET_IDLE) return SOCKET_TASK_REJECTED;
+    if(!client || !data || length == 0) return SOCKET_TASK_REJECTED;
     if(!socket_is_connected(client)) {
         return SOCKET_TASK_REJECTED;
     }
+
+    if(client->state != SOCKET_IDLE) return SOCKET_TASK_BUSY;
 
     Packet packet;
     if(!packet_create_data(&packet, data, length, client->sequence_number)) {
@@ -372,10 +379,13 @@ SocketTaskStatus socket_send(SocketClient *client, uint8_t *data, uint16_t lengt
 
 SocketTaskStatus socket_receive(SocketClient *client)
 {
-    if(!client || client->state != SOCKET_IDLE) return SOCKET_TASK_REJECTED;
+    if(!client) return SOCKET_TASK_REJECTED;
+
     if(!socket_is_connected(client)) {
         return SOCKET_TASK_REJECTED;
     }
+
+    if(client->state != SOCKET_IDLE) return SOCKET_TASK_BUSY;
 
     Esp32TaskStatus status = esp32_receive_bin_response(client->esp32);
     if(status == ESP32_TASK_STARTED) {
@@ -387,3 +397,33 @@ SocketTaskStatus socket_receive(SocketClient *client)
         return SOCKET_TASK_REJECTED;
     }
 }
+
+bool socket_get_response(SocketClient *client, uint8_t **data, uint16_t *length, SocketStatus *status)
+{
+    if(!client) return false;
+
+    SocketStatus tmp_status;
+    if(client->state != SOCKET_IDLE || client->response_status == SOCKET_STATUS_UNAVAILABLE) {
+        tmp_status = SOCKET_STATUS_UNAVAILABLE;
+        return false;
+    } else {
+        tmp_status = client->response_status;
+    }
+
+    if(status) {
+        *status = tmp_status;
+    }
+
+    if(client->response_status == SOCKET_STATUS_OK) {
+        if(data) {
+            *data = client->received_packet.data;
+        }
+
+        if(length) {
+            *length = client->received_packet.length;
+        }
+    }
+
+    return true;
+}
+

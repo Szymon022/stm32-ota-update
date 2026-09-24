@@ -428,7 +428,7 @@ Esp32TaskStatus esp32_receive_at_response(Esp32 *esp32)
 
     SerialModemTaskStatus status = serial_modem_receive(esp32->modem, 
             esp32->response_buffer, 
-            esp32->response_length, 
+            sizeof(esp32->response_buffer), 
             parse_at_response_status
             );
 
@@ -458,7 +458,7 @@ Esp32TaskStatus esp32_receive_bin_response(Esp32 *esp32)
 
     SerialModemTaskStatus status = serial_modem_receive(esp32->modem, 
             esp32->response_buffer, 
-            esp32->response_length, 
+            sizeof(esp32->response_buffer),
             parse_bin_response
             );
 

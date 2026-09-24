@@ -1,5 +1,6 @@
 #include "esp32_init.h"
 #include "esp32.h"
+#include "socket_client.h"
 #include <stdio.h>
 
 #define AT_WIFI_CONNECT(ssid, passwd) "AT+CWJAP=\"%s\",\"%s\"\r\n", (ssid), (passwd)
@@ -8,73 +9,97 @@
 #define MAX_CMD_LENGTH 256
 static char cmd[MAX_CMD_LENGTH];
 
-static bool esp_connect_wifi(EspInit *init, const char *ssid, const char *passwd) {
-    if(!init || !init->esp) return false;
-    if(!ssid || !passwd) return false;
+bool esp_disable_echo(Esp32 *esp32)
+{
+    if(!esp32) return false;
+
+    Esp32TaskStatus task_status;
+    do {
+        task_status = esp32_send_at_command(esp32, (uint8_t *)"ATE0\r\n", 6);
+        esp32_tick(esp32);
+    } while(task_status == ESP32_TASK_BUSY);
+
+    if(task_status == ESP32_TASK_REJECTED) return false;
+
+    Esp32SendStatus send_status;
+    while(!esp32_is_send_complete(esp32, &send_status)) {
+        esp32_tick(esp32);
+    }
+
+    if(send_status != ESP32_SEND_OK) return false;
+
+    do {
+        task_status = esp32_receive_at_response(esp32);
+        esp32_tick(esp32);
+    } while(task_status == ESP32_TASK_BUSY);
+
+    if(task_status == ESP32_TASK_REJECTED) return false;
+
+    Esp32ResponseStatus response_status;
+    while(!esp32_is_response_ready(esp32, &response_status)) {
+        esp32_tick(esp32);
+    }
+
+    if(response_status != ESP32_RESPONSE_OK) return false;
+
+    return true;
+}
+
+bool esp_connect_wifi(Esp32 *esp32, const char *ssid, const char *passwd) {
+    if(!esp32 || !ssid || !passwd) return false;
+
 
     snprintf(cmd, MAX_CMD_LENGTH, AT_WIFI_CONNECT(ssid, passwd));
 
-    Esp32TaskStatus status = esp32_send_at_command(init->esp, (uint8_t *)cmd, strlen(cmd));
+    Esp32TaskStatus task_status;
+    do {
+        task_status = esp32_send_at_command(esp32, (uint8_t *)cmd, strlen(cmd));
+        esp32_tick(esp32);
+    } while(task_status == ESP32_TASK_BUSY);
 
-    if(status == ESP32_TASK_STARTED) {
-        return true;
-    } else if(status == ESP32_TASK_BUSY) {
-        return false;
-    } else {
-        init->state = ESP_INIT_ERROR;
-        return false;
+    if(task_status == ESP32_TASK_REJECTED) return false;
+
+    Esp32SendStatus send_status;
+    while(!esp32_is_send_complete(esp32, &send_status)) {
+        esp32_tick(esp32);
     }
-}
 
-void esp_init_tick(EspInit *init) {
-    if(!init || !init->esp) return;    
-    esp32_tick(init->esp);
+    if(send_status != ESP32_SEND_OK) return false;
 
-    switch(init->state) {
-        case ESP_CREATED:
-        {
-            if(!esp_connect_wifi(init, init->wifi_ssid, init->wifi_passwd)) {
-                break;
-            }
-            if(init->state == ESP_INIT_ERROR) {
-                break;
-            }
-            init->state = ESP_WIFI_CONNECTING;
-            break;
-        }
+    do {
+        task_status = esp32_receive_at_response(esp32);
+        esp32_tick(esp32);
+    } while(task_status == ESP32_TASK_BUSY);
 
-        case ESP_WIFI_CONNECTING: 
-        {
-            Esp32TaskStatus status = esp32_receive_at_response(init->esp);
+    if(task_status == ESP32_TASK_REJECTED) return false;
 
-            if(status == ESP32_TASK_STARTED) {
-                init->state = ESP_INITIALIZED;
-                break;
-            } else if(status == ESP32_TASK_BUSY) {
-                break;
-            } else {
-                init->state = ESP_INIT_ERROR;
-                break;
-            }
-            break;
-        }
-
-        case ESP_INITIALIZED:
-            break;
-        
-        case ESP_INIT_ERROR:
-            break;
+    Esp32ResponseStatus response_status;
+    while(!esp32_is_response_ready(esp32, &response_status)) {
+        esp32_tick(esp32);
     }
+
+    if(response_status != ESP32_RESPONSE_OK) return false;
+
+    return true;
 }
 
-bool esp_is_initialized(EspInit *init) {
-    if(!init) return false;
+bool connect_tcp(SocketClient *client, const char *ip, const char *port)
+{
+    if(!client || !ip || !port) return false;
 
-    return init->state == ESP_INITIALIZED;
-}
+    if(socket_is_connected(client)) return true;
 
-bool esp_is_init_error(EspInit *init) {
-    if(!init) return false;
+    SocketTaskStatus task_status;
+    do {
+        task_status = socket_connect(client, ip, port);
+        socket_tick(client);
+    } while(task_status == SOCKET_TASK_BUSY);
 
-    return init->state == ESP_INIT_ERROR;
+    if(task_status == SOCKET_TASK_REJECTED) return false;
+
+    while(client->connection_state != SOCKET_CONNECTED && client->connection_state != SOCKET_DISCONNECTED) {
+        socket_tick(client);
+    }
+
+    return socket_is_connected(client);
 }

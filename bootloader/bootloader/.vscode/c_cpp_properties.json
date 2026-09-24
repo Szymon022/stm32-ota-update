@@ -13,6 +13,7 @@
         "Drivers/esp32/Inc",
         "Drivers/uart/Inc",
         "Inc",
+        "Inc/ota",
         "Inc/protocol"
       ],
       "defines": [

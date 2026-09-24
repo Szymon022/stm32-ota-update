@@ -3,10 +3,13 @@ APP_DIR = ./app/app
 LIBS_DIR = ./libs
 SHARED_DIR = ./shared
 
-.PHONY: clean bootloader tests shared_tests bootloader_tests
+.PHONY: clean flash bootloader tests shared_tests bootloader_tests
 
 bootloader:
 	make -C $(BOOTLOADER_DIR) -f STM32Make.make
+
+flash_bootloader:
+	make -C $(BOOTLOADER_DIR) -f STM32Make.make flash
 
 tests: bootloader_tests shared_tests
 

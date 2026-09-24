@@ -34,6 +34,11 @@ typedef enum {
     SOCKET_TASK_REJECTED
 } SocketTaskStatus;
 
+typedef enum {
+    SOCKET_STATUS_UNAVAILABLE,
+    SOCKET_STATUS_OK
+} SocketStatus;
+
 typedef struct {
     Esp32 *esp32;
 
@@ -45,6 +50,7 @@ typedef struct {
     uint16_t send_length;
 
     Packet received_packet;
+    SocketStatus response_status;
     uint8_t resend_counter;
 
     SocketState state;
@@ -62,5 +68,6 @@ bool socket_is_connected(const SocketClient *client);
 SocketTaskStatus socket_send(SocketClient *client, uint8_t *data, uint16_t length);
 SocketTaskStatus socket_receive(SocketClient *client);
 
+bool socket_get_response(SocketClient *client, uint8_t **data, uint16_t *length, SocketStatus *status);
 
 #endif // SOCKET_CLIENT_H
