@@ -135,10 +135,10 @@ Esp32TaskStatus esp32_receive_bin_response(Esp32 *esp32);
 /**
  * Returns response if available.
  *
- * @param response - ptr to response buffer if response availabe
+ * @param buffer - buffer where the response will be copied into
+ * @param max_length - length of the provided destination buffer
  * @param response_length - length of response buffer if response available
- *
  */
-bool esp32_get_response(Esp32 *esp32, uint8_t **response, uint16_t *response_length);
+bool esp32_get_response(Esp32 *esp32, uint8_t *buffer, uint16_t max_length, uint16_t *response_length);
 
 #endif // ESP32_H

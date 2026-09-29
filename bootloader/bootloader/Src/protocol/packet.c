@@ -191,5 +191,9 @@ bool packet_get_type(const Packet *packet, PacketType *type)
 
 bool packet_verify_crc(const Packet *packet)
 {
-    return true;
+    uint16_t length;
+    if(!packet_to_bytes(packet, crc_calculate_buffer, MAX_CRC_BUFFER, &length)) return false;
+
+    return crc_verify(crc_calculate_buffer, length - sizeof(packet->crc), packet->crc);
 }
+
