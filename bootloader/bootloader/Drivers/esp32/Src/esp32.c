@@ -201,9 +201,8 @@ static void handle_at_state(Esp32 *esp32) {
 
         case ESP32_AT_RECEIVING_BIN:
         {
-            uint16_t response_length;
             SerialModemResponseStatus response_status;
-            if(!serial_modem_get_and_consume(esp32->modem, esp32->response_buffer, sizeof(esp32->response_buffer), &response_length, &response_status)) {
+            if(!serial_modem_get_and_consume(esp32->modem, esp32->response_buffer, sizeof(esp32->response_buffer), &esp32->response_length, &response_status)) {
                 break;
             }
 
@@ -214,8 +213,6 @@ static void handle_at_state(Esp32 *esp32) {
                 parse_ipd_message(esp32->response_buffer, esp32->response_length, &payload, &payload_length, NULL, NULL);
                 memmove(esp32->response_buffer, payload, payload_length);
                 esp32->response_length = payload_length;
-            } else {
-                esp32->response_length = response_length;
             }
             esp32->response_status = serial_response_to_esp32_status(response_status);
             esp32->at_state = ESP32_AT_IDLE;
@@ -307,7 +304,6 @@ bool esp32_is_send_complete(const Esp32 *esp32, Esp32SendStatus *send_status)
 bool esp32_is_response_ready(const Esp32 *esp32, Esp32ResponseStatus *response_status)
 {
     if(!esp32 || esp32->state != ESP32_STATE_AT || esp32->at_state != ESP32_AT_IDLE) return false;
-    if(esp32->response_length == 0) return false;
 
     if(response_status) {
         *response_status = esp32->response_status;

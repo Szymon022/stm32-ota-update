@@ -3,12 +3,12 @@
 #include <stdint.h>
 #include <string.h>
 
-#define BUSY_P  "busy p...\r\n"
-#define BUSY_S  "busy s...\r\n"
-#define OK      "OK\r\n"
-#define SEND_OK "SEND OK\r\n"
-#define ERROR   "ERROR\r\n"
-#define IPD     "+IPD,"
+#define BUSY_P  (uint8_t *)"busy p...\r\n"
+#define BUSY_S  (uint8_t *)"busy s...\r\n"
+#define OK      (uint8_t *)"OK\r\n"
+#define SEND_OK (uint8_t *)"SEND OK\r\n"
+#define ERROR   (uint8_t *)"ERROR\r\n"
+#define IPD     (uint8_t *)"+IPD,"
  
 #define BUSY_LEN    11U
 #define OK_LEN      4U
@@ -16,15 +16,27 @@
 #define ERROR_LEN   7U
 #define IPD_LEN     5U
 
-static bool idx_of(char *heystack, char *needle, uint16_t *start_idx)
+static bool idx_of(uint8_t *heystack, uint16_t heystack_length, uint8_t *needle, uint16_t needle_len, uint16_t *start_idx)
 {
-    char *str = strstr(heystack, needle);
-    if(!str) return false;
+    // char *str = strstr((char *)heystack, (char *)needle);
+    // if(!str) return false;
+    //
+    // if(start_idx) {
+    //     *start_idx = (uint16_t)((uint8_t *)str - heystack);
+    // }
+    // return true;
 
-    if(start_idx) {
-        *start_idx = (uint16_t)(str - heystack);
+    if(!heystack || !needle) return false;
+    if (needle_len == 0 || heystack_length < needle_len) return false;
+
+    for (uint16_t i = 0; i <= heystack_length - needle_len; i++) {
+        if (memcmp(heystack + i, needle, needle_len) == 0) {
+            if(start_idx) *start_idx = i;
+            return true;
+        }
     }
-    return true;
+
+    return false;
 }
 
 bool parse_ipd_message(uint8_t *data, uint16_t length, uint8_t **out_bytes, uint16_t *out_data_length, uint16_t *out_start_idx, uint16_t *out_length) {
@@ -91,12 +103,11 @@ bool parse_ipd_message(uint8_t *data, uint16_t length, uint8_t **out_bytes, uint
 
 bool parse_at_response_status(uint8_t *data, uint16_t length, SerialModemResponseStatus *response_status, uint16_t *msg_start_idx, uint16_t *msg_length) {
     if(data == NULL) return false;
-    char *heystack = (char *)data;
 
-    if(idx_of(heystack, OK, msg_start_idx)) {
+    if(idx_of(data, length, OK, OK_LEN, msg_start_idx)) {
         *response_status = SERIAL_MODEM_RESPONSE_OK;
         *msg_length = OK_LEN;
-    } else if(idx_of(heystack, ERROR, msg_start_idx)) {
+    } else if(idx_of(data, length, ERROR, ERROR_LEN, msg_start_idx)) {
         *response_status = SERIAL_MODEM_RESPONSE_ERROR;
         *msg_length = ERROR_LEN;
     } else {
@@ -108,14 +119,13 @@ bool parse_at_response_status(uint8_t *data, uint16_t length, SerialModemRespons
 
 bool parse_prompt_status(uint8_t *data, uint16_t length, SerialModemResponseStatus *response_status, uint16_t *msg_start_idx, uint16_t *msg_length) {
     if(data == NULL) return false;
-    char *heystack = (char *)data;
 
-    if(idx_of(heystack, ERROR, msg_start_idx)) {
-        *response_status= SERIAL_MODEM_RESPONSE_ERROR;
-        *msg_length = ERROR_LEN;
-    } else if(idx_of(heystack,  ">", msg_start_idx)) {
+    if(idx_of(data, length, (uint8_t *)">", 1, msg_start_idx)) {
         *response_status = SERIAL_MODEM_RESPONSE_OK;
         *msg_length = 1;
+    } else if(idx_of(data, length, ERROR, ERROR_LEN, msg_start_idx)) {
+        *response_status= SERIAL_MODEM_RESPONSE_ERROR;
+        *msg_length = ERROR_LEN;
     } else {
         return false;
     }
@@ -125,12 +135,11 @@ bool parse_prompt_status(uint8_t *data, uint16_t length, SerialModemResponseStat
 
 bool parse_bin_send_status(uint8_t *data, uint16_t length, SerialModemResponseStatus *response_status, uint16_t *msg_start_idx, uint16_t *msg_length) {
     if(data == NULL) return false;
-    char *heystack = (char *)data;
 
-    if(idx_of(heystack, ERROR, msg_start_idx)) {
+    if(idx_of(data, length, ERROR, ERROR_LEN, msg_start_idx)) {
         *response_status = SERIAL_MODEM_RESPONSE_ERROR;
         *msg_length = ERROR_LEN;
-    } else if(idx_of(heystack, SEND_OK, msg_start_idx)) {
+    } else if(idx_of(data, length, SEND_OK, SEND_OK_LEN, msg_start_idx)) {
         *response_status = SERIAL_MODEM_RESPONSE_OK;
         *msg_length = SEND_OK_LEN;
     } else {
@@ -142,13 +151,12 @@ bool parse_bin_send_status(uint8_t *data, uint16_t length, SerialModemResponseSt
 
 bool parse_bin_response(uint8_t *data, uint16_t length, SerialModemResponseStatus *response_status, uint16_t *msg_start_idx, uint16_t *msg_length) {
     if(data == NULL) return false;
-    char *heystack = (char *)data;
 
     if(length < 7) {
         return false;
-    } else if(parse_ipd_message((uint8_t *)data, length, NULL, NULL, msg_start_idx, msg_length)) {
+    } else if(parse_ipd_message(data, length, NULL, NULL, msg_start_idx, msg_length)) {
         *response_status = SERIAL_MODEM_RESPONSE_OK;
-    } else if(idx_of(heystack, ERROR, msg_start_idx)) {
+    } else if(idx_of(data, length, ERROR, ERROR_LEN, msg_start_idx)) {
         *response_status = SERIAL_MODEM_RESPONSE_ERROR;
         *msg_length = ERROR_LEN;
     } else {

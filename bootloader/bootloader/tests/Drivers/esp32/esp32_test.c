@@ -2,6 +2,8 @@
 #include "serial_modem.h"
 #include "unity.h"
 #include "fff.h"
+#include <stddef.h>
+#include <string.h>
 
 DEFINE_FFF_GLOBALS;
 
@@ -695,17 +697,22 @@ void GIVEN_ESP32_AT_STATE_state_AND_ESP32_AT_IDLE_state_WHEN_esp32_is_response_r
 }
 
 void GIVEN_invalid_args_WHEN_esp32_get_response_called_THEN_false_returned() {
-    TEST_ASSERT_FALSE(esp32_get_response(NULL, NULL, NULL));
+    TEST_ASSERT_FALSE(esp32_get_response(NULL, NULL, 10, NULL));
 
     esp32_init(&esp, &dummy_modem);
     esp.state = ESP32_STATE_AT;
     esp.at_state = ESP32_AT_SENDING;
-    TEST_ASSERT_FALSE(esp32_get_response(&esp, NULL, NULL));
+    TEST_ASSERT_FALSE(esp32_get_response(&esp, NULL, 10, NULL));
 
     esp32_init(&esp, &dummy_modem);
     esp.state = ESP32_STATE_ERROR;
     esp.at_state = ESP32_AT_IDLE;
-    TEST_ASSERT_FALSE(esp32_get_response(&esp, NULL, NULL));
+    TEST_ASSERT_FALSE(esp32_get_response(&esp, NULL, 10, NULL));
+
+    esp32_init(&esp, &dummy_modem);
+    esp.state = ESP32_STATE_AT;
+    esp.at_state = ESP32_AT_IDLE;
+    TEST_ASSERT_FALSE(esp32_get_response(&esp, NULL, 0, NULL));
 }
 
 void GIVEN_ESP32_AT_STATE_state_AND_ESP32_AT_IDLE_state_WHEN_esp32_get_response_called_THEN_true_returned_AND_response_and_response_length_returned() {
@@ -713,19 +720,17 @@ void GIVEN_ESP32_AT_STATE_state_AND_ESP32_AT_IDLE_state_WHEN_esp32_get_response_
     esp.state = ESP32_STATE_AT;
     esp.at_state = ESP32_AT_IDLE;
 
-    uint8_t *response = (uint8_t *)"cafebabe";
-    uint16_t length = strlen((char *)response);
 
-    esp.response_length = length;
-    memcpy(esp.response_buffer, response, length);
+    char response[] = "cafebabe";
+    size_t response_length = strlen(response);
+    esp.response_length = response_length;
+    memcpy(esp.response_buffer, response, response_length);
 
-    TEST_ASSERT_TRUE(esp32_get_response(&esp, NULL, NULL));
-
-    uint8_t *actual_response;
+    uint8_t actual_response[1024];
     uint16_t actual_length;
-    TEST_ASSERT_TRUE(esp32_get_response(&esp, &actual_response, &actual_length));
-    TEST_ASSERT_EQUAL_UINT8_ARRAY(response, actual_response, length);
-    TEST_ASSERT_EQUAL_UINT16(length, actual_length);
+    TEST_ASSERT_TRUE(esp32_get_response(&esp, actual_response, 1024, &actual_length));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(response, actual_response, response_length);
+    TEST_ASSERT_EQUAL_UINT16(response_length, actual_length);
 }
 
 int main() {
