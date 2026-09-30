@@ -1,14 +1,10 @@
 #ifndef ESP32_H
 #define ESP32_H
 
-#define ESP32_AT_BUFFER_SIZE (256U)
+#include <stdint.h>
+#define ESP32_MAX_BUFFER_SIZE (256U)
 
 #include "serial_modem.h"
-
-typedef enum {
-    ESP32_STATE_AT,
-    ESP32_STATE_ERROR,
-} Esp32State;
 
 typedef enum {
     ESP32_AT_IDLE,
@@ -47,18 +43,24 @@ typedef enum {
 
 typedef struct {
     SerialModem *modem;
-    Esp32State state;
+    Uart *uart;
     Esp32AtState at_state;
 
+    uint8_t send_buffer[ESP32_MAX_BUFFER_SIZE];
+    uint16_t send_length;
+    uint16_t total_send;
     Esp32SendStatus send_status;
+    uint32_t send_timeout_ms;
+
+    uint32_t last_actitivity_ms;
 
     const uint8_t *bin_payload;
     uint16_t bin_payload_length;
     uint8_t cip_send_buffer[32];
 
+    uint8_t response_buffer[ESP32_MAX_BUFFER_SIZE];
     uint16_t response_length;
     Esp32ResponseStatus response_status;
-    uint8_t response_buffer[ESP32_AT_BUFFER_SIZE];
 } Esp32;
 
 
@@ -67,7 +69,7 @@ typedef struct {
  *
  * @return if initialized
  */
-bool esp32_init(Esp32 *esp32, SerialModem *modem);
+bool esp32_init(Esp32 *esp32, Uart *uart);
 
 /**
  * Ticker for Esp32 instance.
@@ -82,7 +84,7 @@ void esp32_tick(Esp32 *esp32);
  *      - ESP32_TASK_BUSY - if task not scheduled because esp32 is busy
  *      - ESP32_TASK_REJECTED - if task not scheduled because params or esp32 state incorrect
  */
-Esp32TaskStatus esp32_send_at_command(Esp32 *esp32, uint8_t *command, uint16_t length);
+Esp32TaskStatus esp32_send_at_command(Esp32 *esp32, uint8_t *command, uint16_t length, uint32_t timeout_ms);
 
 /**
  * Scheduled send binary data.

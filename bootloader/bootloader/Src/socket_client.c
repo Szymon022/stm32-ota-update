@@ -361,7 +361,7 @@ SocketTaskStatus socket_connect(SocketClient *client, const char *ip, const char
     uint16_t length = snprintf((char *)client->send_buffer, sizeof(client->send_buffer), AT_TCP_CONNECT(ip, port));
     client->send_length = length;
 
-    Esp32TaskStatus status = esp32_send_at_command(client->esp32, client->send_buffer, client->send_length);
+    Esp32TaskStatus status = esp32_send_at_command(client->esp32, client->send_buffer, client->send_length, 5000);
 
     if(status == ESP32_TASK_STARTED) {
         client->connection_state = SOCKET_CONNECTING_SEND;
@@ -378,7 +378,7 @@ SocketTaskStatus socket_disconnect(SocketClient *client)
     if(!client) return SOCKET_TASK_REJECTED;
     if(client->state != SOCKET_IDLE || !socket_is_connected(client)) return SOCKET_TASK_REJECTED;
 
-    Esp32TaskStatus status = esp32_send_at_command(client->esp32, (uint8_t *)AT_TCP_CLOSE, AT_TCP_CLOSE_LENGTH);
+    Esp32TaskStatus status = esp32_send_at_command(client->esp32, (uint8_t *)AT_TCP_CLOSE, AT_TCP_CLOSE_LENGTH, 5000);
 
     if(status == ESP32_TASK_STARTED) {
         client->connection_state = SOCKET_DISCONNECTING_SEND;

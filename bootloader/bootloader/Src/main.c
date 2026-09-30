@@ -150,7 +150,7 @@ int main(void)
   }
 
   Esp32 esp32;
-  if(!esp32_init(&esp32, &serial_modem)) {
+  if(!esp32_init(&esp32, &serial_modem_uart)) {
     Error_Handler();
   }
 
