@@ -43,6 +43,18 @@ static Esp32ResponseStatus serial_response_to_esp32_status(SerialModemResponseSt
     return ESP32_RESPONSE_PENDING;
 }
 
+static Esp32ResponseStatus at_to_response_status(AtStatus status)
+{
+    switch(status) {
+        case AT_OK:
+            return ESP32_RESPONSE_OK;
+        case AT_ERROR:
+            return ESP32_RESPONSE_ERROR;
+        default:
+            return ESP32_RESPONSE_PENDING;
+    }
+}
+
 void esp32_tick(Esp32 *esp32) {
     if(!esp32) return;
     uint32_t current_time = HAL_GetTick();
@@ -62,7 +74,6 @@ void esp32_tick(Esp32 *esp32) {
                 if (current_time - esp32->last_actitivity_ms > esp32->send_timeout_ms) {
                     esp32->send_status = ESP32_SEND_TIMEOUT;
                     esp32->at_state = ESP32_AT_IDLE;
-                    break;
                 }
                 break;
             }
@@ -79,16 +90,27 @@ void esp32_tick(Esp32 *esp32) {
 
         case ESP32_AT_RECEIVING:
         {
-            uint16_t response_length;
-            SerialModemResponseStatus status;
-            if(!serial_modem_get_and_consume(esp32->modem, esp32->response_buffer, sizeof(esp32->response_buffer), &response_length, &status)) {
+            uint16_t read = uart_read(esp32->uart, esp32->response_buffer + esp32->response_length, 1);
+            esp32->response_length += read;
+
+            if(read == 0) {
+                if(current_time - esp32->last_actitivity_ms > esp32->response_timeout_ms) {
+                    esp32->response_status = ESP32_RESPONSE_TIMEOUT;
+                    esp32->at_state = ESP32_AT_IDLE;
+                }
                 break;
             }
 
-            esp32->response_length = response_length;
-            esp32->response_status = serial_response_to_esp32_status(status);
-            esp32->at_state = ESP32_AT_IDLE;
+            AtStatus status;
+            if(parse_at_status(esp32->response_buffer, esp32->response_length, &status) && status != AT_BUSY) {
+                esp32->response_status = status == AT_OK ? ESP32_RESPONSE_OK : ESP32_RESPONSE_ERROR;
+                esp32->at_state = ESP32_AT_IDLE;
+            } else if(esp32->response_length == ESP32_MAX_BUFFER_SIZE) {
+                esp32->response_status = ESP32_RESPONSE_OVERFLOW;
+                esp32->at_state = ESP32_AT_IDLE;
+            }
 
+            esp32->last_actitivity_ms = HAL_GetTick();
             break;
         }
 
@@ -286,26 +308,18 @@ bool esp32_is_response_ready(const Esp32 *esp32, Esp32ResponseStatus *response_s
     return true;
 }
 
-Esp32TaskStatus esp32_receive_at_response(Esp32 *esp32)
+Esp32TaskStatus esp32_receive_at_response(Esp32 *esp32, uint32_t timeout_ms)
 {
-    if(!esp32 || !esp32->modem) {
-        return ESP32_TASK_REJECTED;
-    }
-
+    if(!esp32 || timeout_ms == 0) return ESP32_TASK_REJECTED;
     if(esp32->at_state != ESP32_AT_IDLE) return ESP32_TASK_BUSY;
 
-    SerialModemTaskStatus status = serial_modem_receive(esp32->modem, parse_at_response_status);
+    esp32->at_state = ESP32_AT_RECEIVING;
+    esp32->response_length = 0;
+    esp32->response_status = ESP32_RESPONSE_PENDING;
+    esp32->response_timeout_ms = timeout_ms;
+    esp32->last_actitivity_ms = HAL_GetTick();
 
-    if(status == SERIAL_MODEM_TASK_STARTED) {
-        esp32->at_state = ESP32_AT_RECEIVING;
-        esp32->response_status = ESP32_RESPONSE_PENDING;
-        esp32->response_length = 0;
-        return ESP32_TASK_STARTED; 
-    } else if(status == SERIAL_MODEM_TASK_BUSY) {
-        return ESP32_TASK_BUSY;
-    } else {
-        return ESP32_TASK_REJECTED;
-    }
+    return ESP32_TASK_STARTED;
 }
 
 Esp32TaskStatus esp32_receive_bin_response(Esp32 *esp32)

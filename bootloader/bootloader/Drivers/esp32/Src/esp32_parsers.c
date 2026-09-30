@@ -18,20 +18,26 @@
 
 static bool idx_of(uint8_t *heystack, uint16_t heystack_length, uint8_t *needle, uint16_t needle_len, uint16_t *start_idx)
 {
-    // char *str = strstr((char *)heystack, (char *)needle);
-    // if(!str) return false;
-    //
-    // if(start_idx) {
-    //     *start_idx = (uint16_t)((uint8_t *)str - heystack);
-    // }
-    // return true;
-
     if(!heystack || !needle) return false;
     if (needle_len == 0 || heystack_length < needle_len) return false;
 
     for (uint16_t i = 0; i <= heystack_length - needle_len; i++) {
         if (memcmp(heystack + i, needle, needle_len) == 0) {
             if(start_idx) *start_idx = i;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static bool find(uint8_t *heystack, uint16_t heystack_length, uint8_t *needle, uint16_t needle_len)
+{
+    if(!heystack || !needle) return false;
+    if (needle_len == 0 || heystack_length < needle_len) return false;
+
+    for (uint16_t i = 0; i <= heystack_length - needle_len; i++) {
+        if (memcmp(heystack + i, needle, needle_len) == 0) {
             return true;
         }
     }
@@ -99,6 +105,24 @@ bool parse_ipd_message(uint8_t *data, uint16_t length, uint8_t **out_bytes, uint
     }
 
     return true;
+}
+
+bool parse_at_status(uint8_t *data, uint16_t length, AtStatus *status)
+{
+    if(!data || length == 0) return false;
+
+    if(find(data, length, OK, OK_LEN)) {
+        *status = AT_OK;
+        return true;
+    } else if(find(data, length, ERROR, ERROR_LEN)) {
+        *status = AT_ERROR;
+        return true;
+    } else if(find(data, length, BUSY_P, BUSY_LEN) || find(data, length, BUSY_S, BUSY_LEN)) {
+        *status = AT_BUSY;
+        return true;
+    }
+
+    return false;
 }
 
 bool parse_at_response_status(uint8_t *data, uint16_t length, SerialModemResponseStatus *response_status, uint16_t *msg_start_idx, uint16_t *msg_length) {

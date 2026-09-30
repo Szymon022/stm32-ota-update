@@ -61,6 +61,7 @@ typedef struct {
     uint8_t response_buffer[ESP32_MAX_BUFFER_SIZE];
     uint16_t response_length;
     Esp32ResponseStatus response_status;
+    uint32_t response_timeout_ms;
 } Esp32;
 
 
@@ -122,7 +123,7 @@ bool esp32_is_response_ready(const Esp32 *esp32, Esp32ResponseStatus *response_s
  *      - ESP32_TASK_BUSY - if task not scheduled because esp32 is busy
  *      - ESP32_TASK_REJECTED - if task not scheduled because params or esp32 state incorrect
  */
-Esp32TaskStatus esp32_receive_at_response(Esp32 *esp32);
+Esp32TaskStatus esp32_receive_at_response(Esp32 *esp32, uint32_t timeout_ms);
 
 /**
  * Schedules reception of bin send response.

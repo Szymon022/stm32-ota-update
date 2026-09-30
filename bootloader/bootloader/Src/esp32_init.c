@@ -29,7 +29,7 @@ bool esp_disable_echo(Esp32 *esp32)
     if(send_status != ESP32_SEND_OK) return false;
 
     do {
-        task_status = esp32_receive_at_response(esp32);
+        task_status = esp32_receive_at_response(esp32, 5000);
         esp32_tick(esp32);
     } while(task_status == ESP32_TASK_BUSY);
 
@@ -67,7 +67,7 @@ bool esp_connect_wifi(Esp32 *esp32, const char *ssid, const char *passwd) {
     if(send_status != ESP32_SEND_OK) return false;
 
     do {
-        task_status = esp32_receive_at_response(esp32);
+        task_status = esp32_receive_at_response(esp32, 5000);
         esp32_tick(esp32);
     } while(task_status == ESP32_TASK_BUSY);
 

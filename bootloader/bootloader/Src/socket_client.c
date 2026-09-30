@@ -276,7 +276,7 @@ static void handle_send_connection_change(SocketClient *client, SocketConnection
         return;
     }
 
-    Esp32TaskStatus status = esp32_receive_at_response(client->esp32);
+    Esp32TaskStatus status = esp32_receive_at_response(client->esp32, 5000);
     if(status == ESP32_TASK_STARTED) {
         client->connection_state = on_success;
     } else if(status == ESP32_TASK_REJECTED) {
