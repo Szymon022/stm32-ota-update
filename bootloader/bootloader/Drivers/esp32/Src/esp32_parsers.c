@@ -18,21 +18,6 @@
 #define IPD_LEN     5U
 #define PROMPT_LEN  7U
 
-static bool idx_of(uint8_t *heystack, uint16_t heystack_length, uint8_t *needle, uint16_t needle_len, uint16_t *start_idx)
-{
-    if(!heystack || !needle) return false;
-    if (needle_len == 0 || heystack_length < needle_len) return false;
-
-    for (uint16_t i = 0; i <= heystack_length - needle_len; i++) {
-        if (memcmp(heystack + i, needle, needle_len) == 0) {
-            if(start_idx) *start_idx = i;
-            return true;
-        }
-    }
-
-    return false;
-}
-
 static bool find(uint8_t *heystack, uint16_t heystack_length, uint8_t *needle, uint16_t needle_len)
 {
     if(!heystack || !needle) return false;
@@ -119,22 +104,6 @@ bool parse_at_status(uint8_t *data, uint16_t length, AtStatus *status)
     }
 
     return false;
-}
-
-bool parse_at_response_status(uint8_t *data, uint16_t length, SerialModemResponseStatus *response_status, uint16_t *msg_start_idx, uint16_t *msg_length) {
-    if(data == NULL) return false;
-
-    if(idx_of(data, length, OK, OK_LEN, msg_start_idx)) {
-        *response_status = SERIAL_MODEM_RESPONSE_OK;
-        *msg_length = OK_LEN;
-    } else if(idx_of(data, length, ERROR, ERROR_LEN, msg_start_idx)) {
-        *response_status = SERIAL_MODEM_RESPONSE_ERROR;
-        *msg_length = ERROR_LEN;
-    } else {
-        return false;
-    }
-
-    return true;
 }
 
 bool parse_prompt_status(uint8_t *data, uint16_t length, AtStatus *status) {
