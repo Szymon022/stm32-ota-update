@@ -50,7 +50,7 @@ static void send_status_packet(SocketClient *client, PacketType type, uint8_t se
         return;
     }
 
-    Esp32TaskStatus status = esp32_send_binary(client->esp32, client->status_buffer, client->status_length, 5000);
+    Esp32TaskStatus status = esp32_send_binary_async(client->esp32, client->status_buffer, client->status_length, 5000);
     if(status == ESP32_TASK_STARTED) {
         client->state = SOCKET_SENDING_STATUS;
         client->on_status_send = on_success;
@@ -76,7 +76,7 @@ static void handle_connected_state(SocketClient *client)
                 break;
             }
 
-            Esp32TaskStatus status = esp32_receive_bin_response(client->esp32);
+            Esp32TaskStatus status = esp32_receive_bin_response_async(client->esp32, 5000);
 
             if(status == ESP32_TASK_STARTED) {
                 client->state = SOCKET_RECEIVING_STATUS;
@@ -163,7 +163,7 @@ static void handle_connected_state(SocketClient *client)
 
         case SOCKET_STARTING_RESEND:
         {
-            Esp32TaskStatus status = esp32_send_binary(client->esp32, client->send_buffer, client->send_length, 5000);
+            Esp32TaskStatus status = esp32_send_binary_async(client->esp32, client->send_buffer, client->send_length, 5000);
             if(status == ESP32_TASK_STARTED) {
                 client->state = SOCKET_SENDING;
                 client->resend_counter++;
@@ -243,7 +243,7 @@ static void handle_connected_state(SocketClient *client)
         
         case SOCKET_START_RECEIVING:
         {
-            Esp32TaskStatus status = esp32_receive_bin_response(client->esp32);
+            Esp32TaskStatus status = esp32_receive_bin_response_async(client->esp32, 5000);
 
             if(status == ESP32_TASK_STARTED) {
                 client->state = SOCKET_RECEIVING;
@@ -276,7 +276,7 @@ static void handle_send_connection_change(SocketClient *client, SocketConnection
         return;
     }
 
-    Esp32TaskStatus status = esp32_receive_at_response(client->esp32, 5000);
+    Esp32TaskStatus status = esp32_receive_at_response_async(client->esp32, 5000);
     if(status == ESP32_TASK_STARTED) {
         client->connection_state = on_success;
     } else if(status == ESP32_TASK_REJECTED) {
@@ -361,7 +361,7 @@ SocketTaskStatus socket_connect(SocketClient *client, const char *ip, const char
     uint16_t length = snprintf((char *)client->send_buffer, sizeof(client->send_buffer), AT_TCP_CONNECT(ip, port));
     client->send_length = length;
 
-    Esp32TaskStatus status = esp32_send_at_command(client->esp32, client->send_buffer, client->send_length, 5000);
+    Esp32TaskStatus status = esp32_send_at_command_async(client->esp32, client->send_buffer, client->send_length, 5000);
 
     if(status == ESP32_TASK_STARTED) {
         client->connection_state = SOCKET_CONNECTING_SEND;
@@ -378,7 +378,7 @@ SocketTaskStatus socket_disconnect(SocketClient *client)
     if(!client) return SOCKET_TASK_REJECTED;
     if(client->state != SOCKET_IDLE || !socket_is_connected(client)) return SOCKET_TASK_REJECTED;
 
-    Esp32TaskStatus status = esp32_send_at_command(client->esp32, (uint8_t *)AT_TCP_CLOSE, AT_TCP_CLOSE_LENGTH, 5000);
+    Esp32TaskStatus status = esp32_send_at_command_async(client->esp32, (uint8_t *)AT_TCP_CLOSE, AT_TCP_CLOSE_LENGTH, 5000);
 
     if(status == ESP32_TASK_STARTED) {
         client->connection_state = SOCKET_DISCONNECTING_SEND;
@@ -415,7 +415,7 @@ SocketTaskStatus socket_send(SocketClient *client, uint8_t *data, uint16_t lengt
         return SOCKET_TASK_REJECTED;
     }
 
-    Esp32TaskStatus status = esp32_send_binary(client->esp32, client->send_buffer, client->send_length, 5000);
+    Esp32TaskStatus status = esp32_send_binary_async(client->esp32, client->send_buffer, client->send_length, 5000);
     if(status == ESP32_TASK_STARTED) {
         client->response_cached = false;
         client->response_status = SOCKET_STATUS_UNAVAILABLE;
@@ -445,7 +445,7 @@ SocketTaskStatus socket_receive(SocketClient *client)
 
     if(client->state != SOCKET_IDLE) return SOCKET_TASK_BUSY;
 
-    Esp32TaskStatus status = esp32_receive_bin_response(client->esp32);
+    Esp32TaskStatus status = esp32_receive_bin_response_async(client->esp32, 5000);
     if(status == ESP32_TASK_STARTED) {
         client->state = SOCKET_RECEIVING;
         return SOCKET_TASK_STARTED;

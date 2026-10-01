@@ -47,7 +47,7 @@ static bool find(uint8_t *heystack, uint16_t heystack_length, uint8_t *needle, u
     return false;
 }
 
-bool parse_ipd_message(uint8_t *data, uint16_t length, uint8_t **out_bytes, uint16_t *out_data_length, uint16_t *out_start_idx, uint16_t *out_length) {
+bool parse_ipd_message(uint8_t *data, uint16_t length, uint8_t **out_bytes, uint16_t *out_data_length) {
     // +IPD,length:data
     // minimal valid message: +IPD,1:x - length>=8
     if(data == NULL || length < 8) return false;
@@ -93,12 +93,6 @@ bool parse_ipd_message(uint8_t *data, uint16_t length, uint8_t **out_bytes, uint
     }
     uint8_t *actual_data = &data[pre_data_length + 1];
 
-    if(out_start_idx) {
-        *out_start_idx = ipd_start_idx;
-    }
-    if(out_length) {
-        *out_length = ipd_length - ipd_start_idx;
-    }
     if(out_bytes) {
         *out_bytes = actual_data;
     }
@@ -165,25 +159,24 @@ bool parse_bin_send_status(uint8_t *data, uint16_t length, AtStatus *status) {
     } else if(find(data, length, ERROR, ERROR_LEN)) {
         if(status) *status = AT_ERROR;
         return true;
-    } else {
-        return false;
     }
-    return true;
+    return false;
 }
 
-bool parse_bin_response(uint8_t *data, uint16_t length, SerialModemResponseStatus *response_status, uint16_t *msg_start_idx, uint16_t *msg_length) {
-    if(data == NULL) return false;
+bool parse_bin_response(uint8_t *data, uint16_t length, AtStatus *status, uint8_t **payload, uint16_t *payload_length) {
+    if(!data || length < 7) return false;
 
-    if(length < 7) {
-        return false;
-    } else if(parse_ipd_message(data, length, NULL, NULL, msg_start_idx, msg_length)) {
-        *response_status = SERIAL_MODEM_RESPONSE_OK;
-    } else if(idx_of(data, length, ERROR, ERROR_LEN, msg_start_idx)) {
-        *response_status = SERIAL_MODEM_RESPONSE_ERROR;
-        *msg_length = ERROR_LEN;
-    } else {
-        return false;
+    uint8_t *tmp_payload;
+    uint16_t tmp_payload_length;
+
+    if(parse_ipd_message(data, length, &tmp_payload, &tmp_payload_length)) {
+        if(payload) *payload = tmp_payload;
+        if(payload_length) *payload_length = tmp_payload_length;
+        if(status) *status = AT_OK;
+        return true;
+    } else if(find(data, length, ERROR, ERROR_LEN)) {
+        if(status) *status = AT_ERROR;
+        return true;
     }
-
-    return true;
+    return false;
 }

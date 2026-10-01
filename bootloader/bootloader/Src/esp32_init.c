@@ -15,7 +15,7 @@ bool esp_disable_echo(Esp32 *esp32)
 
     Esp32TaskStatus task_status;
     do {
-        task_status = esp32_send_at_command(esp32, (uint8_t *)"ATE0\r\n", 6, 5000);
+        task_status = esp32_send_at_command_async(esp32, (uint8_t *)"ATE0\r\n", 6, 5000);
         esp32_tick(esp32);
     } while(task_status == ESP32_TASK_BUSY);
 
@@ -29,7 +29,7 @@ bool esp_disable_echo(Esp32 *esp32)
     if(send_status != ESP32_SEND_OK) return false;
 
     do {
-        task_status = esp32_receive_at_response(esp32, 5000);
+        task_status = esp32_receive_at_response_async(esp32, 5000);
         esp32_tick(esp32);
     } while(task_status == ESP32_TASK_BUSY);
 
@@ -53,7 +53,7 @@ bool esp_connect_wifi(Esp32 *esp32, const char *ssid, const char *passwd) {
 
     Esp32TaskStatus task_status;
     do {
-        task_status = esp32_send_at_command(esp32, (uint8_t *)cmd, strlen(cmd), 5000);
+        task_status = esp32_send_at_command_async(esp32, (uint8_t *)cmd, strlen(cmd), 5000);
         esp32_tick(esp32);
     } while(task_status == ESP32_TASK_BUSY);
 
@@ -67,7 +67,7 @@ bool esp_connect_wifi(Esp32 *esp32, const char *ssid, const char *passwd) {
     if(send_status != ESP32_SEND_OK) return false;
 
     do {
-        task_status = esp32_receive_at_response(esp32, 5000);
+        task_status = esp32_receive_at_response_async(esp32, 5000);
         esp32_tick(esp32);
     } while(task_status == ESP32_TASK_BUSY);
 

@@ -189,7 +189,7 @@ int main(void)
 
     switch(app_state) {
         case APP_TIMER: {
-            if(current_time - last_send >= 500) {
+            if(current_time - last_send >= 200) {
                 volatile SocketTaskStatus s; 
                 s = socket_send(&sc, (uint8_t *)"Hello world!", 14);
                 if(s == SOCKET_TASK_STARTED) {
