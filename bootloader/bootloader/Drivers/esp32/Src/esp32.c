@@ -233,7 +233,7 @@ Esp32TaskStatus esp32_send_at_command_async(Esp32 *esp32, uint8_t *command, uint
 
 Esp32TaskStatus esp32_send_binary_async(Esp32 *esp32, uint8_t *payload, uint16_t length, uint32_t timeout_ms)
 {
-    if(!esp32 || payload == NULL || length == 0 || length > ESP32_MAX_BUFFER_SIZE) return ESP32_TASK_REJECTED;
+    if(!esp32 || payload == NULL || length == 0 || length > ESP32_MAX_BUFFER_SIZE || timeout_ms == 0) return ESP32_TASK_REJECTED;
     if(esp32->state != ESP32_IDLE) return ESP32_TASK_BUSY;
 
     int16_t cmd_length = snprintf((char *)esp32->cip_send_buffer, sizeof(esp32->cip_send_buffer), "AT+CIPSEND=%d\r\n", length);

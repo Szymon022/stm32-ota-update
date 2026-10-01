@@ -2,9 +2,8 @@
 #define ESP32_H
 
 #include <stdint.h>
+#include "uart_types.h"
 #define ESP32_MAX_BUFFER_SIZE (256U)
-
-#include "serial_modem.h"
 
 typedef enum {
     ESP32_IDLE,
