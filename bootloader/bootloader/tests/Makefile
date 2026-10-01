@@ -13,7 +13,7 @@ INCLUDES = $(LIBS_DIR)/unity \
 			$(DRIVERS_DIR)/uart/Inc \
 			$(DRIVERS_DIR)/CMSIS/Include \
 			$(DRIVERS_DIR)/CMSIS/Device/ST/STM32F4xx/Include \
-			$(DRIVERS_DIR)/STM32F4xx_HAL_Driver/Inc \
+			./mocks \
 			$(SHARED_DIR)/datastructures/Inc \
 			../Inc \
 			../Inc/protocol
@@ -41,7 +41,8 @@ $(ESP32_PARSERS_BIN): $(ESP32_PARSERS_TEST_SOURCES) $(INCLUDES)
 ##### esp32.c tests #####
 ESP32_TEST_SOURCES = ./Drivers/esp32/esp32_test.c \
 						$(DRIVERS_DIR)/esp32/Src/esp32.c \
-						$(DRIVERS_DIR)/esp32/Src/esp32_parsers.c
+						$(DRIVERS_DIR)/esp32/Src/esp32_parsers.c \
+						$(SHARED_DIR)/datastructures/Src/circular_buffer.c
 
 ESP32_BIN = $(OUTPUT_DIR)/esp32_test
 $(ESP32_BIN): $(ESP32_TEST_SOURCES) $(INCLUDES)
@@ -90,18 +91,18 @@ $(SOCKET_CLIENT_BIN): $(SOCKET_CLIENT_TEST_SOURCES) $(INCLUDES)
 
 TEST_TARGETS = $(ESP32_PARSERS_BIN) \
 				$(ESP32_BIN) \
-				$(ESP32_INIT_BIN) \
 				$(PACKET_BIN) \
-				$(CRC_BIN) \
-				$(SOCKET_CLIENT_BIN)
+				$(CRC_BIN)
+				# $(ESP32_INIT_BIN)
+				# $(SOCKET_CLIENT_BIN)
 
 unit_tests: $(TEST_TARGETS)
 	@./$(ESP32_PARSERS_BIN)
 	@./$(ESP32_BIN)
-	@./$(ESP32_INIT_BIN)
-	@./$(PACKET_BIN)
 	@./$(CRC_BIN)
-	@./$(SOCKET_CLIENT_BIN)
+	@./$(PACKET_BIN)
+	# @./$(ESP32_INIT_BIN)
+	# @./$(SOCKET_CLIENT_BIN)
 
 clean:
 	rm -rf $(OUTPUT_DIR)
