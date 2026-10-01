@@ -150,7 +150,7 @@ int main(void)
   }
 
   Esp32 esp32;
-  if(!esp32_init(&esp32, &serial_modem)) {
+  if(!esp32_init(&esp32, &serial_modem_uart)) {
     Error_Handler();
   }
 
@@ -189,7 +189,7 @@ int main(void)
 
     switch(app_state) {
         case APP_TIMER: {
-            if(current_time - last_send >= 500) {
+            if(current_time - last_send >= 200) {
                 volatile SocketTaskStatus s; 
                 s = socket_send(&sc, (uint8_t *)"Hello world!", 14);
                 if(s == SOCKET_TASK_STARTED) {

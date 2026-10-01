@@ -453,6 +453,8 @@ void GIVEN_packet_WHEN_packet_verify_crc_called_THEN_true_returned() {
         .crc = 0x1234
     };
 
+    crc_verify_fake.return_val = true;
+
     TEST_ASSERT_TRUE(packet_verify_crc(&packet));
 }
 

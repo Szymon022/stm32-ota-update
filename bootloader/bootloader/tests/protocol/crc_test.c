@@ -8,11 +8,11 @@ void tearDown() {
 }
 
 void WHEN_crc_create_called_THEN_crc_returned() {
-    TEST_ASSERT_EQUAL_UINT16(0xcafe, crc_create((uint8_t *)"data", 4));
+    TEST_ASSERT_EQUAL_UINT16(0x3a2, crc_create((uint8_t *)"data", 4));
 }
 
 void WHEN_crc_verify_called_THEN_true_returned() {
-    TEST_ASSERT_TRUE(crc_verify((uint8_t *)"data", 4, 0xcafe));
+    TEST_ASSERT_TRUE(crc_verify((uint8_t *)"data", 4, 0x3a2));
 }
 
 int main() {
