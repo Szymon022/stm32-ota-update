@@ -57,6 +57,8 @@ typedef struct {
     const uint8_t *bin_payload;
     uint16_t bin_payload_length;
     uint8_t cip_send_buffer[32];
+    uint16_t cip_send_length;
+    uint16_t cip_total_send;
 
     uint8_t response_buffer[ESP32_MAX_BUFFER_SIZE];
     uint16_t response_length;
@@ -95,7 +97,7 @@ Esp32TaskStatus esp32_send_at_command(Esp32 *esp32, uint8_t *command, uint16_t l
  *      - ESP32_TASK_BUSY - if task not scheduled because esp32 is busy
  *      - ESP32_TASK_REJECTED - if task not scheduled because params or esp32 state incorrect
  */
-Esp32TaskStatus esp32_send_binary(Esp32 *esp32, uint8_t *payload, uint16_t length);
+Esp32TaskStatus esp32_send_binary(Esp32 *esp32, uint8_t *payload, uint16_t length, uint32_t timeout_ms);
 
 /**
  * Checks if send is completed. If send completed returns its send status.

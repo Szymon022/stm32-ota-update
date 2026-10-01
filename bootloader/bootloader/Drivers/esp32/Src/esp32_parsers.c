@@ -9,12 +9,14 @@
 #define SEND_OK (uint8_t *)"SEND OK\r\n"
 #define ERROR   (uint8_t *)"ERROR\r\n"
 #define IPD     (uint8_t *)"+IPD,"
+#define PROMPT  (uint8_t *)"OK\r\n\r\n>"
  
 #define BUSY_LEN    11U
 #define OK_LEN      4U
 #define SEND_OK_LEN 9U
 #define ERROR_LEN   7U
 #define IPD_LEN     5U
+#define PROMPT_LEN  7U
 
 static bool idx_of(uint8_t *heystack, uint16_t heystack_length, uint8_t *needle, uint16_t needle_len, uint16_t *start_idx)
 {
@@ -112,13 +114,13 @@ bool parse_at_status(uint8_t *data, uint16_t length, AtStatus *status)
     if(!data || length == 0) return false;
 
     if(find(data, length, OK, OK_LEN)) {
-        *status = AT_OK;
+        if(status) *status = AT_OK;
         return true;
     } else if(find(data, length, ERROR, ERROR_LEN)) {
-        *status = AT_ERROR;
+        if(status) *status = AT_ERROR;
         return true;
     } else if(find(data, length, BUSY_P, BUSY_LEN) || find(data, length, BUSY_S, BUSY_LEN)) {
-        *status = AT_BUSY;
+        if(status) *status = AT_BUSY;
         return true;
     }
 
@@ -141,35 +143,31 @@ bool parse_at_response_status(uint8_t *data, uint16_t length, SerialModemRespons
     return true;
 }
 
-bool parse_prompt_status(uint8_t *data, uint16_t length, SerialModemResponseStatus *response_status, uint16_t *msg_start_idx, uint16_t *msg_length) {
-    if(data == NULL) return false;
+bool parse_prompt_status(uint8_t *data, uint16_t length, AtStatus *status) {
+    if(!data || length == 0) return false;
 
-    if(idx_of(data, length, (uint8_t *)">", 1, msg_start_idx)) {
-        *response_status = SERIAL_MODEM_RESPONSE_OK;
-        *msg_length = 1;
-    } else if(idx_of(data, length, ERROR, ERROR_LEN, msg_start_idx)) {
-        *response_status= SERIAL_MODEM_RESPONSE_ERROR;
-        *msg_length = ERROR_LEN;
-    } else {
-        return false;
+    if(find(data, length, PROMPT, PROMPT_LEN)) {
+        if(status) *status = AT_OK;
+        return true;
+    } else if(find(data, length, ERROR, ERROR_LEN)) {
+        if(status) *status = AT_ERROR;
+        return true;
     }
-
-    return true;
+    return false;
 }
 
-bool parse_bin_send_status(uint8_t *data, uint16_t length, SerialModemResponseStatus *response_status, uint16_t *msg_start_idx, uint16_t *msg_length) {
-    if(data == NULL) return false;
+bool parse_bin_send_status(uint8_t *data, uint16_t length, AtStatus *status) {
+    if(!data || length == 0) return false;
 
-    if(idx_of(data, length, ERROR, ERROR_LEN, msg_start_idx)) {
-        *response_status = SERIAL_MODEM_RESPONSE_ERROR;
-        *msg_length = ERROR_LEN;
-    } else if(idx_of(data, length, SEND_OK, SEND_OK_LEN, msg_start_idx)) {
-        *response_status = SERIAL_MODEM_RESPONSE_OK;
-        *msg_length = SEND_OK_LEN;
+    if(find(data, length, SEND_OK, SEND_OK_LEN)) {
+        if(status) *status = AT_OK;
+        return true;
+    } else if(find(data, length, ERROR, ERROR_LEN)) {
+        if(status) *status = AT_ERROR;
+        return true;
     } else {
         return false;
     }
-
     return true;
 }
 

@@ -50,7 +50,7 @@ static void send_status_packet(SocketClient *client, PacketType type, uint8_t se
         return;
     }
 
-    Esp32TaskStatus status = esp32_send_binary(client->esp32, client->status_buffer, client->status_length);
+    Esp32TaskStatus status = esp32_send_binary(client->esp32, client->status_buffer, client->status_length, 5000);
     if(status == ESP32_TASK_STARTED) {
         client->state = SOCKET_SENDING_STATUS;
         client->on_status_send = on_success;
@@ -163,7 +163,7 @@ static void handle_connected_state(SocketClient *client)
 
         case SOCKET_STARTING_RESEND:
         {
-            Esp32TaskStatus status = esp32_send_binary(client->esp32, client->send_buffer, client->send_length);
+            Esp32TaskStatus status = esp32_send_binary(client->esp32, client->send_buffer, client->send_length, 5000);
             if(status == ESP32_TASK_STARTED) {
                 client->state = SOCKET_SENDING;
                 client->resend_counter++;
@@ -415,7 +415,7 @@ SocketTaskStatus socket_send(SocketClient *client, uint8_t *data, uint16_t lengt
         return SOCKET_TASK_REJECTED;
     }
 
-    Esp32TaskStatus status = esp32_send_binary(client->esp32, client->send_buffer, client->send_length);
+    Esp32TaskStatus status = esp32_send_binary(client->esp32, client->send_buffer, client->send_length, 5000);
     if(status == ESP32_TASK_STARTED) {
         client->response_cached = false;
         client->response_status = SOCKET_STATUS_UNAVAILABLE;
