@@ -2,6 +2,7 @@
 #include "esp32.h"
 #include "unity.h"
 #include "fff.h"
+#include "unity_internals.h"
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -12,11 +13,10 @@ static Esp32 esp;
 static uint8_t tx_backing_buffer[1024];
 static uint8_t rx_backing_buffer[1024];
 static Uart uart;
-static uint8_t dummy_command[] = "AT\r\n";
 
 FAKE_VALUE_FUNC(uint32_t, HAL_GetTick);
-FAKE_VALUE_FUNC(uint32_t, uart_write, Uart *, uint8_t *, uint16_t);
-FAKE_VALUE_FUNC(uint32_t, uart_read, Uart *, uint8_t *, uint16_t);
+FAKE_VALUE_FUNC(uint16_t, uart_write, Uart *, uint8_t *, uint16_t);
+FAKE_VALUE_FUNC(uint16_t, uart_read, Uart *, uint8_t *, uint16_t);
 
 void setUp(void) {
     memset(tx_backing_buffer, 0, sizeof(tx_backing_buffer));
@@ -310,7 +310,7 @@ void GIVEN_ESP32_SENDING_state_WHEN_esp32_tick_called_AND_timeout_THEN_transitio
     TEST_ASSERT_EQUAL(1100, esp.last_activity_ms);
 }
 
-static uint32_t uart_read_mock(Uart *uart, uint8_t *buffer, uint16_t length)
+static uint16_t uart_read_mock(Uart *uart, uint8_t *buffer, uint16_t length)
 {
     if(!uart || !buffer || length == 0) return 0;
 
@@ -323,10 +323,8 @@ static uint32_t uart_read_mock(Uart *uart, uint8_t *buffer, uint16_t length)
     return total_read;
 }
 
-void GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_response_parsed_THEN_transitions_to_ESP32_IDLE(void)
+void GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_ok_response_parsed_THEN_transitions_to_ESP32_IDLE(void)
 {
-    TEST_ASSERT_EQUAL(ESP32_TASK_STARTED, esp32_receive_at_response_async(&esp, 500));
-
     uint8_t at_response[] = "OK\r\n";
     uint16_t at_response_len = sizeof(at_response) - 1;
     for(int i = 0; i < at_response_len; i++) {
@@ -355,500 +353,155 @@ void GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_response_parsed_THEN
     TEST_ASSERT_EQUAL(at_response_len, uart_read_fake.call_count);
 }
 
-// void GIVEN_invalid_input_WHEN_esp32_receive_at_response_called_THEN_ESP32_TASK_REJECTED_returned() {
-//     esp32_init(&esp, &uart);
-//
-//     Esp32TaskStatus status = esp32_receive_at_response_async(NULL);
-//     TEST_ASSERT_EQUAL(ESP32_TASK_REJECTED, status);
-//
-//     esp.modem = NULL;
-//     status = esp32_receive_at_response_async(&esp);
-//     TEST_ASSERT_EQUAL(ESP32_TASK_REJECTED, status);
-// }
-//
-// void GIVEN_ESP32_STATE_ERROR_state_WHEN_esp32_receive_at_response_called_THEN_ESP32_TASK_REJECTED_returned() {
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_STATE_ERROR;
-//
-//     Esp32TaskStatus status = esp32_receive_at_response_async(&esp);
-//
-//     TEST_ASSERT_EQUAL(ESP32_TASK_REJECTED, status);
-// }
-//
-// void WHEN_esp32_receive_at_response_called_AND_serial_modem_receive_started_THEN_ESP32_TASK_STARTED_returned() {
-//     esp32_init(&esp, &uart);
-//     serial_modem_receive_fake.return_val = SERIAL_MODEM_TASK_STARTED;
-//
-//     Esp32TaskStatus status = esp32_receive_at_response_async(&esp);
-//
-//     TEST_ASSERT_EQUAL(ESP32_TASK_STARTED, status);
-//     TEST_ASSERT_EQUAL(ESP32_AT_RECEIVING, esp.state);
-//     TEST_ASSERT_EQUAL(ESP32_RESPONSE_PENDING, esp.response_status);
-//     TEST_ASSERT_EQUAL_INT16(0, esp.response_length);
-// }
-//
-// void WHEN_esp32_receive_at_response_AND_serial_modem_busy_THEN_returns_ESP32_TASK_BUSY() {
-//     esp32_init(&esp, &uart);
-//     serial_modem_receive_fake.return_val = SERIAL_MODEM_TASK_BUSY;
-//
-//     Esp32TaskStatus status = esp32_receive_at_response_async(&esp);
-//
-//     TEST_ASSERT_EQUAL(ESP32_TASK_BUSY, status);
-// }
-//
-// void WHEN_esp32_receive_at_response_AND_serial_modem_task_rejected_THEN_returns_ESP32_TASK_REJECTED() {
-//     esp32_init(&esp, &uart);
-//     serial_modem_receive_fake.return_val = SERIAL_MODEM_TASK_REJECTED;
-//
-//     Esp32TaskStatus status = esp32_receive_at_response_async(&esp);
-//
-//     TEST_ASSERT_EQUAL(ESP32_TASK_REJECTED, status);
-// }
-//
-// void WHEN_esp32_receive_at_response_called_AND_esp_not_in_ESP32_AT_IDLE_state_THEN_ESP32_TASK_BUSY_returned() {
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_AT_SENDING;
-//     serial_modem_receive_fake.return_val = SERIAL_MODEM_TASK_STARTED;
-//
-//     Esp32TaskStatus status = esp32_receive_at_response_async(&esp);
-//
-//     TEST_ASSERT_EQUAL(ESP32_TASK_BUSY, status);
-// }
-//
-// void GIVEN_ESP32_AT_RECEIVING_state_WHEN_esp32_tick_called_AND_response_not_available_THEN_no_state_transition() {
-//     esp32_init(&esp, &uart);
-//
-//     esp.state = ESP32_AT_RECEIVING;
-//     serial_modem_is_response_available_fake.return_val = false;
-//
-//     esp32_tick(&esp);
-//
-//     TEST_ASSERT_EQUAL(1, serial_modem_is_response_available_fake.call_count);
-//     TEST_ASSERT_EQUAL(ESP32_AT_RECEIVING, esp.state);
-// }
-//
-// void GIVEN_ESP32_AT_INIT_BIN_SEND_state_WHEN_esp32_tick_called_AND_send_in_progress_THEN_no_state_transition() {
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_AT_INIT_BIN_SEND;
-//
-//     serial_modem_is_send_complete_fake.return_val = false;
-//
-//     esp32_tick(&esp);
-//     TEST_ASSERT_EQUAL(ESP32_AT_INIT_BIN_SEND, esp.state);
-// }
-//
-// static bool serial_modem_send_timeout(const SerialModem *modem, SerialModemSendStatus *status) {
-//     if(status != NULL) {
-//         *status = SERIAL_MODEM_SEND_TIMEOUT;
-//     }
-//     return true;
-// }
-//
-// static bool serial_modem_send_ok(const SerialModem *modem, SerialModemSendStatus *status) {
-//     if(status != NULL) {
-//         *status = SERIAL_MODEM_SEND_OK;
-//     }
-//     return true;
-// }
-//
-// void GIVEN_ESP32_AT_INIT_BIN_SEND_state_WHEN_esp32_tick_called_AND_send_timeout_THEN_transitions_to_ESP32_AT_IDLE() {
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_AT_INIT_BIN_SEND;
-//
-//     serial_modem_is_send_complete_fake.custom_fake = serial_modem_send_timeout;
-//
-//     esp32_tick(&esp);
-//     TEST_ASSERT_EQUAL(ESP32_AT_IDLE, esp.state);
-// }
-//
-// void GIVEN_ESP32_AT_INIT_BIN_SEND_state_WHEN_esp32_tick_called_AND_send_completed_THEN_transitions_to_ESP32_AT_WAITING_FOR_PROMPT() {
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_AT_INIT_BIN_SEND;
-//
-//     serial_modem_is_send_complete_fake.custom_fake = serial_modem_send_ok;
-//     serial_modem_receive_fake.return_val = SERIAL_MODEM_TASK_STARTED;
-//
-//     esp32_tick(&esp);
-//     TEST_ASSERT_EQUAL(ESP32_AT_WAITING_FOR_PROMPT, esp.state);
-// }
-//
-// void GIVEN_ESP32_AT_INIT_BIN_SEND_state_WHEN_esp32_tick_AND_receive_rejected_THEN_transitions_to_ESP32_AT_IDLE_state() {
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_AT_INIT_BIN_SEND;
-//
-//     serial_modem_is_send_complete_fake.custom_fake = serial_modem_send_ok;
-//     serial_modem_receive_fake.return_val = SERIAL_MODEM_TASK_REJECTED;
-//
-//     esp32_tick(&esp);
-//     TEST_ASSERT_EQUAL(ESP32_AT_IDLE, esp.state);
-//     TEST_ASSERT_EQUAL(ESP32_STATE_AT, esp.state);
-// }
-//
-// void GIVEN_ESP32_AT_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_response_not_available_THEN_no_transition_happens() {
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_AT_WAITING_FOR_PROMPT;
-//
-//     serial_modem_is_response_available_fake.return_val = false;
-//
-//     esp32_tick(&esp);
-//     TEST_ASSERT_EQUAL(ESP32_AT_WAITING_FOR_PROMPT, esp.state);
-// }
-//
-// static bool serial_modem_is_response_available_error(const SerialModem *modem, uint16_t *response_length, SerialModemResponseStatus *status) {
-//     if(response_length != NULL) {
-//         *response_length = 7;
-//     }
-//     if(status != NULL) {
-//         *status = SERIAL_MODEM_RESPONSE_ERROR;
-//     }
-//     return true;
-// }
-//
-// static bool serial_modem_is_response_available_ok(const SerialModem *modem, uint16_t *response_length, SerialModemResponseStatus *status) {
-//     if(response_length != NULL) {
-//         *response_length = 8;
-//     }
-//     if(status != NULL) {
-//         *status = SERIAL_MODEM_RESPONSE_OK;
-//     }
-//     return true;
-// }
-//
-// void GIVEN_ESP32_AT_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_serial_modem_returned_error_response_THEN_transitions_to_ESP32_AT_IDLE() {
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_AT_WAITING_FOR_PROMPT;
-//
-//     serial_modem_is_response_available_fake.custom_fake = serial_modem_is_response_available_error;
-//
-//     esp32_tick(&esp);
-//     TEST_ASSERT_EQUAL_UINT16(0, esp.response_length);
-//     TEST_ASSERT_EQUAL(ESP32_STATE_AT, esp.state);
-//     TEST_ASSERT_EQUAL(ESP32_AT_IDLE, esp.state);
-// }
-//
-// void GIVEN_ESP32_AT_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_send_started_THEN_transitions_to_ESP32_AT_SENDING_BIN() {
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_AT_WAITING_FOR_PROMPT;
-//
-//     serial_modem_is_response_available_fake.custom_fake = serial_modem_is_response_available_ok;
-//     serial_modem_send_fake.return_val = SERIAL_MODEM_TASK_STARTED;
-//
-//     esp32_tick(&esp);
-//     TEST_ASSERT_EQUAL(ESP32_STATE_AT, esp.state);
-//     TEST_ASSERT_EQUAL(ESP32_AT_SENDING_BIN, esp.state);
-// }
-//
-// void GIVEN_ESP32_AT_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_send_not_started_THEN_no_transtion_happens() {
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_AT_WAITING_FOR_PROMPT;
-//
-//     serial_modem_is_response_available_fake.custom_fake = serial_modem_is_response_available_ok;
-//     serial_modem_send_fake.return_val = SERIAL_MODEM_TASK_BUSY;
-//
-//     esp32_tick(&esp);
-//     TEST_ASSERT_EQUAL(ESP32_STATE_AT, esp.state);
-//     TEST_ASSERT_EQUAL(ESP32_AT_WAITING_FOR_PROMPT, esp.state);
-// }
-//
-// void GIVEN_ESP32_AT_SENDING_BIN_state_WHEN_esp32_tick_called_AND_send_timeout_THEN_transitions_to_ESP32_AT_IDLE() {
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_AT_SENDING_BIN;
-//
-//     serial_modem_is_send_complete_fake.custom_fake = serial_modem_send_timeout;
-//
-//     esp32_tick(&esp);
-//     TEST_ASSERT_EQUAL(ESP32_STATE_AT, esp.state);
-//     TEST_ASSERT_EQUAL(ESP32_AT_IDLE, esp.state);
-// }
-//
-// void GIVEN_ESP32_AT_SENDING_BIN_state_WHEN_esp32_tick_called_AND_send_started_THEN_transitions_to_ESP32_AT_RECEIVING_BIN_SEND_STATUS() {
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_AT_SENDING_BIN;
-//
-//     serial_modem_is_send_complete_fake.custom_fake = serial_modem_send_ok;
-//     serial_modem_receive_fake.return_val = SERIAL_MODEM_TASK_STARTED;
-//
-//     esp32_tick(&esp);
-//     TEST_ASSERT_EQUAL(ESP32_STATE_AT, esp.state);
-//     TEST_ASSERT_EQUAL(ESP32_AT_RECEIVING_BIN_SEND_STATUS, esp.state);
-// }
-//
-// void GIVEN_ESP32_AT_SENDING_BIN_state_WHEN_esp32_tick_called_AND_serial_receive_rejected_THEN_transitions_to_ESP32_AT_IDLE() {
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_AT_SENDING_BIN;
-//
-//     serial_modem_is_send_complete_fake.custom_fake = serial_modem_send_ok;
-//     serial_modem_receive_fake.return_val = SERIAL_MODEM_TASK_REJECTED;
-//
-//     esp32_tick(&esp);
-//     TEST_ASSERT_EQUAL(ESP32_STATE_AT, esp.state);
-//     TEST_ASSERT_EQUAL(ESP32_AT_IDLE, esp.state);
-// }
-//
-// void GIVEN_ESP32_AT_RECEIVING_BIN_SEND_STATUS_state_WHEN_esp32_tick_called_AND_no_response_THEN_no_transtions_happens() {
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_AT_RECEIVING_BIN_SEND_STATUS;
-//
-//     serial_modem_is_response_available_fake.return_val = false;
-//
-//     esp32_tick(&esp);
-//     TEST_ASSERT_EQUAL(ESP32_STATE_AT, esp.state);
-//     TEST_ASSERT_EQUAL(ESP32_AT_RECEIVING_BIN_SEND_STATUS, esp.state);
-// }
-//
-// void GIVEN_ESP32_AT_RECEIVING_BIN_SEND_STATUS_state_WHEN_esp32_tick_called_AND_response_error_THEN_transitions_to_ESP32_AT_IDLE() {
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_AT_RECEIVING_BIN_SEND_STATUS;
-//
-//     serial_modem_is_response_available_fake.custom_fake = serial_modem_is_response_available_error;
-//
-//     esp32_tick(&esp);
-//     TEST_ASSERT_EQUAL_UINT16(0, esp.response_length);
-//     TEST_ASSERT_EQUAL(ESP32_STATE_AT, esp.state);
-//     TEST_ASSERT_EQUAL(ESP32_AT_IDLE, esp.state);
-// }
-//
-// void GIVEN_ESP32_AT_RECEIVING_BIN_SEND_STATUS_state_WHEN_esp32_tick_called_AND_response_ok_THEN_transitions_to_ESP32_STATE_IDLE() {
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_AT_RECEIVING_BIN_SEND_STATUS;
-//
-//     serial_modem_is_response_available_fake.custom_fake = serial_modem_is_response_available_ok;
-//
-//     esp32_tick(&esp);
-//     TEST_ASSERT_EQUAL_UINT16(0, esp.response_length);
-//     TEST_ASSERT_EQUAL(ESP32_STATE_AT, esp.state);
-//     TEST_ASSERT_EQUAL(ESP32_AT_IDLE, esp.state);
-// }
-//
-// void GIVEN_ESP32_AT_RECEIVING_BIN_state_WHEN_esp32_tick_called_AND_repsonse_not_available_THEN_no_transtions_happens() {
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_AT_RECEIVING_BIN;
-//
-//     serial_modem_is_response_available_fake.return_val = false;
-//
-//     esp32_tick(&esp);
-//     TEST_ASSERT_EQUAL(ESP32_STATE_AT, esp.state);
-//     TEST_ASSERT_EQUAL(ESP32_AT_RECEIVING_BIN, esp.state);
-// }
-//
-// static bool is_response_available_bin_payload(const SerialModem *modem, uint16_t *response_length, SerialModemResponseStatus *status) {
-//
-//     const char *ipd_response = "+IPD,8:cafebabe";
-//
-//     if(response_length != NULL) {
-//         *response_length = strlen(ipd_response);
-//     }
-//     if(status != NULL) {
-//         *status = SERIAL_MODEM_RESPONSE_OK;
-//     }
-//
-//     return true;
-// }
-//
-// static bool is_response_available_error_payload(const SerialModem *modem, uint16_t *respones_length, SerialModemResponseStatus *status) {
-//
-//     const char *ipd_response = "ERROR\r\n";
-//
-//     if(respones_length != NULL) {
-//         *respones_length = strlen(ipd_response);
-//     }
-//     if(status != NULL) {
-//         *status = SERIAL_MODEM_RESPONSE_ERROR;
-//     }
-//
-//     return true;
-// }
-//
-// void GIVEN_ESP32_AT_RECEIVING_BIN_state_WHEN_esp32_tick_called_AND_response_ok_THEN_transitions_to_ESP32_AT_IDLE() {
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_AT_RECEIVING_BIN;
-//     const char ipd_response[] = "+IPD,8:cafebabe";
-//     memcpy(&esp.response_buffer, ipd_response, sizeof(ipd_response));
-//
-//     serial_modem_is_response_available_fake.custom_fake = is_response_available_bin_payload;
-//
-//     esp32_tick(&esp);
-//     TEST_ASSERT_EQUAL(ESP32_STATE_AT, esp.state);
-//     TEST_ASSERT_EQUAL(ESP32_AT_IDLE, esp.state);
-// }
-//
-// void GIVEN_ESP32_AT_RECEIVING_BIN_state_WHEN_esp32_tick_called_AND_response_ok_THEN_response_is_parsed() {
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_AT_RECEIVING_BIN;
-//     memcpy(esp.response_buffer, "+IPD,8:cafebabe", 16);
-//
-//     serial_modem_is_response_available_fake.custom_fake = is_response_available_bin_payload;
-//
-//     esp32_tick(&esp);
-//
-//     TEST_ASSERT_EQUAL_UINT16(8, esp.response_length);
-//     TEST_ASSERT_EQUAL_UINT8_ARRAY("cafebabe", esp.response_buffer, 8);
-//     TEST_ASSERT_EQUAL(ESP32_RESPONSE_OK, esp.response_status);
-//
-//     TEST_ASSERT_EQUAL(ESP32_AT_IDLE, esp.state);
-// }
-//
-// void GIVEN_ESP32_AT_RECEIVING_BIN_state_WHEN_esp32_tick_called_AND_response_error_THEN_response_is_parsed() {
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_AT_RECEIVING_BIN;
-//     memcpy(esp.response_buffer, "ERROR\r\n", 8);
-//
-//     serial_modem_is_response_available_fake.custom_fake = is_response_available_error_payload;
-//
-//     esp32_tick(&esp);
-//
-//     TEST_ASSERT_EQUAL_UINT16(7, esp.response_length);
-//     TEST_ASSERT_EQUAL_UINT8_ARRAY("ERROR\r\n", esp.response_buffer, 7);
-//     TEST_ASSERT_EQUAL(ESP32_RESPONSE_ERROR, esp.response_status);
-//     TEST_ASSERT_EQUAL(ESP32_STATE_AT, esp.state);
-//     TEST_ASSERT_EQUAL(ESP32_AT_IDLE, esp.state);
-// }
-//
-// void GIVEN_invalid_input_WHEN_esp32_receive_bin_response_called_THEN_ESP32_TASK_REJECTED_returned() {
-//     TEST_ASSERT_EQUAL(ESP32_TASK_REJECTED, esp32_receive_bin_response_async(NULL));
-//
-//     esp.modem = NULL;
-//     TEST_ASSERT_EQUAL(ESP32_TASK_REJECTED, esp32_receive_bin_response_async(&esp));
-// }
-//
-// void GIVEN_ESP32_STATE_ERROR_state_WHEN_esp32_receive_bin_response_called_THEN_ESP32_TASK_REJECTED_returned() {
-//     esp.state = ESP32_STATE_ERROR;
-//
-//     TEST_ASSERT_EQUAL(ESP32_TASK_REJECTED, esp32_receive_bin_response_async(&esp));
-// }
-//
-// void WHEN_esp32_receive_bin_response_called_AND_serial_modem_receive_started_THEN_ESP32_TASK_STARTED_returned_AND_response_info_reset() {
-//     esp32_init(&esp, &uart);
-//
-//     esp.response_length = 16;
-//     esp.response_status = ESP32_RESPONSE_OVERFLOW;
-//
-//     serial_modem_receive_fake.return_val = SERIAL_MODEM_TASK_STARTED;
-//
-//     Esp32TaskStatus status = esp32_receive_bin_response_async(&esp);
-//
-//     TEST_ASSERT_EQUAL(ESP32_TASK_STARTED, status);
-//     TEST_ASSERT_EQUAL_UINT16(0, esp.response_length);
-//     TEST_ASSERT_EQUAL(ESP32_RESPONSE_PENDING, esp.response_status);
-// }
-//
-// void WHEN_esp32_receive_bin_response_called_AND_serial_modem_receive_busy_THEN_ESP32_TASK_BUSY_returned() {
-//     esp32_init(&esp, &uart);
-//
-//     serial_modem_receive_fake.return_val = SERIAL_MODEM_TASK_BUSY;
-//
-//     Esp32TaskStatus status = esp32_receive_bin_response_async(&esp);
-//
-//     TEST_ASSERT_EQUAL(ESP32_TASK_BUSY, status);
-// }
-//
-// void WHEN_esp32_receive_bin_response_called_AND_serial_modem_rejected_THEN_ESP32_TASK_REJECTED_returned() {
-//     esp32_init(&esp, &uart);
-//
-//     serial_modem_receive_fake.return_val = SERIAL_MODEM_TASK_REJECTED;
-//
-//     Esp32TaskStatus status = esp32_receive_bin_response_async(&esp);
-//
-//     TEST_ASSERT_EQUAL(ESP32_TASK_REJECTED, status);
-// }
-//
-// void WHEN_esp32_receive_bin_response_called_AND_esp_no_in_ESP32_AT_IDLE_state_THEN_ESP32_TASK_BUSY_returned() {
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_AT_RECEIVING;
-//
-//     serial_modem_receive_fake.return_val = SERIAL_MODEM_TASK_STARTED;
-//
-//     Esp32TaskStatus status = esp32_receive_bin_response_async(&esp);
-//
-//     TEST_ASSERT_EQUAL(ESP32_TASK_BUSY, status);
-// }
-//
-// void GIVEN_invalid_args_WHEN_esp32_is_send_complete_called_THEN_false_returned() {
-//     TEST_ASSERT_FALSE(esp32_is_send_complete(NULL, NULL));
-//
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_STATE_AT;
-//     esp.state = ESP32_AT_SENDING;
-//     TEST_ASSERT_FALSE(esp32_is_send_complete(&esp, NULL));
-//
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_STATE_ERROR;
-//     esp.state = ESP32_AT_IDLE;
-//     TEST_ASSERT_FALSE(esp32_is_send_complete(&esp, NULL));
-// }
-//
-// void GIVEN_ESP32_AT_STATE_state_AND_ESP32_AT_IDLE_state_WHEN_esp32_is_send_complete_called_THEN_true_returned_AND_send_status() {
-//     esp32_init(&esp, &uart);
-//     esp.send_status = ESP32_SEND_TIMEOUT;
-//
-//     Esp32SendStatus status;
-//     TEST_ASSERT_TRUE(esp32_is_send_complete(&esp, &status));
-//     TEST_ASSERT_EQUAL(ESP32_SEND_TIMEOUT, status);
-//
-//     TEST_ASSERT_TRUE(esp32_is_send_complete(&esp, NULL));
-// }
-//
-// void GIVEN_invalid_args_WHEN_esp32_is_response_ready_called_THEN_false_returned() {
-//     TEST_ASSERT_FALSE(esp32_is_response_ready(NULL, NULL));
-//
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_STATE_AT;
-//     esp.state = ESP32_AT_SENDING;
-//     TEST_ASSERT_FALSE(esp32_is_response_ready(&esp, NULL));
-//
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_STATE_ERROR;
-//     esp.state = ESP32_AT_IDLE;
-//     TEST_ASSERT_FALSE(esp32_is_response_ready(&esp, NULL));
-// }
-//
-// void GIVEN_ESP32_AT_STATE_state_AND_ESP32_AT_IDLE_state_WHEN_esp32_is_response_ready_called_THEN_true_returned_AND_send_status() {
-//     esp32_init(&esp, &uart);
-//     esp.response_status = ESP32_RESPONSE_TIMEOUT;
-//
-//     Esp32ResponseStatus status;
-//     TEST_ASSERT_TRUE(esp32_is_response_ready(&esp, &status));
-//     TEST_ASSERT_EQUAL(ESP32_RESPONSE_TIMEOUT, status);
-//
-//     TEST_ASSERT_TRUE(esp32_is_response_ready(&esp, NULL));
-// }
-//
-// void GIVEN_invalid_args_WHEN_esp32_get_response_called_THEN_false_returned() {
-//     TEST_ASSERT_FALSE(esp32_get_response(NULL, NULL, 10, NULL));
-//
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_STATE_AT;
-//     esp.state = ESP32_AT_SENDING;
-//     TEST_ASSERT_FALSE(esp32_get_response(&esp, NULL, 10, NULL));
-//
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_STATE_ERROR;
-//     esp.state = ESP32_AT_IDLE;
-//     TEST_ASSERT_FALSE(esp32_get_response(&esp, NULL, 10, NULL));
-//
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_STATE_AT;
-//     esp.state = ESP32_AT_IDLE;
-//     TEST_ASSERT_FALSE(esp32_get_response(&esp, NULL, 0, NULL));
-// }
-//
-// void GIVEN_ESP32_AT_STATE_state_AND_ESP32_AT_IDLE_state_WHEN_esp32_get_response_called_THEN_true_returned_AND_response_and_response_length_returned() {
-//     esp32_init(&esp, &uart);
-//     esp.state = ESP32_STATE_AT;
-//     esp.state = ESP32_AT_IDLE;
-//
-//
-//     char response[] = "cafebabe";
-//     size_t response_length = strlen(response);
-//     esp.response_length = response_length;
-//     memcpy(esp.response_buffer, response, response_length);
-//
-//     uint8_t actual_response[1024];
-//     uint16_t actual_length;
-//     TEST_ASSERT_TRUE(esp32_get_response(&esp, actual_response, 1024, &actual_length));
-//     TEST_ASSERT_EQUAL_UINT8_ARRAY(response, actual_response, response_length);
-//     TEST_ASSERT_EQUAL_UINT16(response_length, actual_length);
-// }
+void GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_error_response_parsed_THEN_transitions_to_ESP32_IDLE(void)
+{
+    uint8_t at_response[] = "ERROR\r\n";
+    uint16_t at_response_len = sizeof(at_response) - 1;
+    for(int i = 0; i < at_response_len; i++) {
+        circ_buffer_write(&uart.rx_buffer, at_response[i]);
+    }
+
+    uart_read_fake.custom_fake = uart_read_mock;
+
+    TEST_ASSERT_EQUAL(ESP32_TASK_STARTED, esp32_receive_at_response_async(&esp, 1000));
+
+    for(uint16_t i = 0; i < at_response_len - 1; i++) {
+        esp32_tick(&esp);
+
+        TEST_ASSERT_EQUAL(ESP32_RECEIVING, esp.state);
+        TEST_ASSERT_EQUAL(i + 1, esp.response_length);
+        TEST_ASSERT_EQUAL(ESP32_RESPONSE_PENDING, esp.response_status);
+        TEST_ASSERT_EQUAL_UINT8_ARRAY(at_response, esp.response_buffer, i + 1);
+    }
+
+    esp32_tick(&esp);
+
+    TEST_ASSERT_EQUAL(ESP32_IDLE, esp.state);
+    TEST_ASSERT_EQUAL(at_response_len, esp.response_length);
+    TEST_ASSERT_EQUAL(ESP32_RESPONSE_ERROR, esp.response_status);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(at_response, esp.response_buffer, esp.response_length);
+    TEST_ASSERT_EQUAL(at_response_len, uart_read_fake.call_count);
+}
+
+static uint16_t uart_infinite_read(Uart *uart, uint8_t *buffer, uint16_t length)
+{
+    if(!uart || !buffer || length == 0) return 0;
+
+    for(uint16_t i = 0; i < length; i++) {
+        buffer[i] = i;
+    }
+    return length;
+}
+
+void GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_read_max_amount_of_bytes_without_parsing_status_THEN_transitions_to_ESP32_IDLE_AND_response_overflow(void)
+{
+    uart_read_fake.custom_fake = uart_infinite_read;
+
+    TEST_ASSERT_EQUAL(ESP32_TASK_STARTED, esp32_receive_at_response_async(&esp, 1000));
+
+    for(uint16_t i = 0; i < ESP32_MAX_BUFFER_SIZE - 1; i++) {
+        esp32_tick(&esp);
+
+        TEST_ASSERT_EQUAL(ESP32_RECEIVING, esp.state);
+        TEST_ASSERT_EQUAL(i + 1, esp.response_length);
+        TEST_ASSERT_EQUAL(ESP32_RESPONSE_PENDING, esp.response_status);
+    }
+
+    esp32_tick(&esp);
+
+    TEST_ASSERT_EQUAL(ESP32_IDLE, esp.state);
+    TEST_ASSERT_EQUAL(ESP32_RESPONSE_OVERFLOW, esp.response_status);
+    TEST_ASSERT_EQUAL(ESP32_MAX_BUFFER_SIZE, esp.response_length);
+}
+
+void WHEN_esp32_send_binary_async_called_AND_binary_send_THEN_transitions_to_ESP32_IDLE()
+{
+    uint8_t uart_bytes[] = "OK\r\n\r\n>SEND OK\r\n";
+    uint16_t uart_bytes_length = sizeof(uart_bytes) - 1;
+    for(int i = 0; i < uart_bytes_length; i++) {
+        circ_buffer_write(&uart.rx_buffer, uart_bytes[i]);
+    }
+
+    uart_read_fake.custom_fake = uart_read_mock;
+
+    // init bin send
+    TEST_ASSERT_EQUAL(ESP32_TASK_STARTED, esp32_send_binary_async(&esp, (uint8_t *)"Hello", 5, 1000));
+    TEST_ASSERT_EQUAL(ESP32_INIT_BIN_SEND, esp.state);
+    TEST_ASSERT_EQUAL(0, esp.cip_total_send);
+
+    uint8_t cip_send[] = "AT+CIPSEND=5\r\n";
+    uint16_t cip_send_len = sizeof(cip_send) - 1;
+    uart_write_fake.return_val = cip_send_len;
+
+    // cipsend
+    esp32_tick(&esp);
+    TEST_ASSERT_EQUAL(cip_send_len, esp.cip_total_send);
+    TEST_ASSERT_EQUAL(cip_send_len, esp.cip_send_length);
+    TEST_ASSERT_EQUAL(ESP32_WAITING_FOR_PROMPT, esp.state);
+
+    for(uint16_t i = 0; i < 6; i++) {
+        // wait for send prompt
+        esp32_tick(&esp);
+
+        TEST_ASSERT_EQUAL(ESP32_WAITING_FOR_PROMPT, esp.state);
+    }
+
+    esp32_tick(&esp);
+    TEST_ASSERT_EQUAL(ESP32_SENDING_BIN, esp.state);
+
+    uart_write_fake.return_val = 5;
+    // sending bin 
+    esp32_tick(&esp); 
+    TEST_ASSERT_EQUAL(ESP32_RECEIVING_BIN_SEND_STATUS, esp.state);
+    TEST_ASSERT_EQUAL(5, esp.total_send);
+
+    for(uint16_t i = 0; i < 8; i++) {
+        // receive send status
+        esp32_tick(&esp);
+
+        TEST_ASSERT_EQUAL(ESP32_RECEIVING_BIN_SEND_STATUS, esp.state);
+    }
+
+    esp32_tick(&esp);
+    TEST_ASSERT_EQUAL(ESP32_IDLE, esp.state);
+    TEST_ASSERT_EQUAL(5, esp.send_length);
+    TEST_ASSERT_EQUAL(ESP32_SEND_OK, esp.send_status);
+}
+
+void WHEN_esp32_receive_bin_async_called_AND_ipd_message_parsed_THEN_transitions_to_ESP32_IDLE()
+{
+    uint8_t uart_bytes[] = "asdf+IPD,8:cafebabeasdf";
+    uint16_t uart_bytes_length = sizeof(uart_bytes) - 1;
+    for(int i = 0; i < uart_bytes_length; i++) {
+        circ_buffer_write(&uart.rx_buffer, uart_bytes[i]);
+    }
+
+    uart_read_fake.custom_fake = uart_read_mock;
+    HAL_GetTick_fake.return_val = 2000;
+
+    TEST_ASSERT_EQUAL(ESP32_TASK_STARTED, esp32_receive_bin_response_async(&esp, 1000));
+
+    TEST_ASSERT_EQUAL(ESP32_RECEIVING_BIN, esp.state);
+    TEST_ASSERT_EQUAL(0, esp.response_length);
+    TEST_ASSERT_EQUAL(ESP32_RESPONSE_PENDING, esp.response_status);
+    TEST_ASSERT_EQUAL(1000, esp.response_timeout_ms);
+    TEST_ASSERT_EQUAL(2000, esp.last_activity_ms);
+
+    for(uint16_t i = 0; i < 18; i++) {
+        esp32_tick(&esp);
+
+        TEST_ASSERT_EQUAL(ESP32_RECEIVING_BIN, esp.state);
+    }
+
+    esp32_tick(&esp);
+
+    TEST_ASSERT_EQUAL(ESP32_IDLE, esp.state);
+    TEST_ASSERT_EQUAL(ESP32_RESPONSE_OK, esp.response_status);
+    uint8_t expected_response[] = "cafebabe";
+    uint16_t expected_length = sizeof(expected_response) - 1;
+    TEST_ASSERT_EQUAL(expected_length, esp.response_length);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(expected_response, esp.response_buffer, expected_length);
+}
 
 int main() {
     UNITY_BEGIN();
@@ -866,54 +519,11 @@ int main() {
 
     RUN_TEST(GIVEN_ESP32_AT_SENDING_state_WHEN_esp32_tick_called_AND_send_not_completed_THEN_no_transition_happen);
     RUN_TEST(GIVEN_ESP32_SENDING_state_WHEN_esp32_tick_called_AND_send_completed_THEN_transitions_to_ESP32_IDLE_AND_response_status_set);
-    // RUN_TEST(GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_response_ok_THEN_transitions_to_ESP32_IDLE);
-    // RUN_TEST(GIVEN_ESP32_AT_RECEIVING_state_WHEN_esp32_tick_called_AND_response_not_available_THEN_no_state_transition);
-    //
-    // RUN_TEST(GIVEN_ESP32_AT_INIT_BIN_SEND_state_WHEN_esp32_tick_called_AND_send_in_progress_THEN_no_state_transition);
-    // RUN_TEST(GIVEN_ESP32_AT_INIT_BIN_SEND_state_WHEN_esp32_tick_called_AND_send_timeout_THEN_transitions_to_ESP32_AT_IDLE);
-    // RUN_TEST(GIVEN_ESP32_AT_INIT_BIN_SEND_state_WHEN_esp32_tick_called_AND_send_completed_THEN_transitions_to_ESP32_AT_WAITING_FOR_PROMPT);
-    // RUN_TEST(GIVEN_ESP32_AT_INIT_BIN_SEND_state_WHEN_esp32_tick_AND_receive_rejected_THEN_transitions_to_ESP32_AT_IDLE_state);
-    //
-    // RUN_TEST(GIVEN_ESP32_AT_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_response_not_available_THEN_no_transition_happens);
-    // RUN_TEST(GIVEN_ESP32_AT_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_serial_modem_returned_error_response_THEN_transitions_to_ESP32_AT_IDLE);
-    // RUN_TEST(GIVEN_ESP32_AT_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_send_started_THEN_transitions_to_ESP32_AT_SENDING_BIN);
-    //
-    // RUN_TEST(GIVEN_ESP32_AT_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_send_not_started_THEN_no_transtion_happens);
-    // RUN_TEST(GIVEN_ESP32_AT_SENDING_BIN_state_WHEN_esp32_tick_called_AND_send_timeout_THEN_transitions_to_ESP32_AT_IDLE);
-    // RUN_TEST(GIVEN_ESP32_AT_SENDING_BIN_state_WHEN_esp32_tick_called_AND_send_started_THEN_transitions_to_ESP32_AT_RECEIVING_BIN_SEND_STATUS);
-    // RUN_TEST(GIVEN_ESP32_AT_SENDING_BIN_state_WHEN_esp32_tick_called_AND_serial_receive_rejected_THEN_transitions_to_ESP32_AT_IDLE);
-    //
-    // RUN_TEST(GIVEN_ESP32_AT_RECEIVING_BIN_SEND_STATUS_state_WHEN_esp32_tick_called_AND_no_response_THEN_no_transtions_happens);
-    // RUN_TEST(GIVEN_ESP32_AT_RECEIVING_BIN_SEND_STATUS_state_WHEN_esp32_tick_called_AND_response_error_THEN_transitions_to_ESP32_AT_IDLE);
-    // RUN_TEST(GIVEN_ESP32_AT_RECEIVING_BIN_SEND_STATUS_state_WHEN_esp32_tick_called_AND_response_ok_THEN_transitions_to_ESP32_STATE_IDLE);
-    // RUN_TEST(GIVEN_ESP32_AT_RECEIVING_BIN_SEND_STATUS_state_WHEN_esp32_tick_called_AND_response_ok_THEN_transitions_to_ESP32_STATE_IDLE);
-    //
-    // RUN_TEST(GIVEN_ESP32_AT_RECEIVING_BIN_state_WHEN_esp32_tick_called_AND_repsonse_not_available_THEN_no_transtions_happens);
-    // RUN_TEST(GIVEN_ESP32_AT_RECEIVING_BIN_state_WHEN_esp32_tick_called_AND_response_ok_THEN_transitions_to_ESP32_AT_IDLE);
-    // RUN_TEST(GIVEN_ESP32_AT_RECEIVING_BIN_state_WHEN_esp32_tick_called_AND_response_ok_THEN_response_is_parsed);
-    // RUN_TEST(GIVEN_ESP32_AT_RECEIVING_BIN_state_WHEN_esp32_tick_called_AND_response_error_THEN_response_is_parsed);
-    //
-    // RUN_TEST(GIVEN_invalid_input_WHEN_esp32_receive_at_response_called_THEN_ESP32_TASK_REJECTED_returned);
-    // RUN_TEST(GIVEN_ESP32_STATE_ERROR_state_WHEN_esp32_receive_at_response_called_THEN_ESP32_TASK_REJECTED_returned);
-    // RUN_TEST(WHEN_esp32_receive_at_response_called_AND_serial_modem_receive_started_THEN_ESP32_TASK_STARTED_returned);
-    // RUN_TEST(WHEN_esp32_receive_at_response_AND_serial_modem_busy_THEN_returns_ESP32_TASK_BUSY);
-    // RUN_TEST(WHEN_esp32_receive_at_response_AND_serial_modem_task_rejected_THEN_returns_ESP32_TASK_REJECTED);
-    // RUN_TEST(WHEN_esp32_receive_at_response_called_AND_esp_not_in_ESP32_AT_IDLE_state_THEN_ESP32_TASK_BUSY_returned);
-    //
-    // RUN_TEST(GIVEN_invalid_input_WHEN_esp32_receive_bin_response_called_THEN_ESP32_TASK_REJECTED_returned);
-    // RUN_TEST(GIVEN_ESP32_STATE_ERROR_state_WHEN_esp32_receive_bin_response_called_THEN_ESP32_TASK_REJECTED_returned);
-    // RUN_TEST(WHEN_esp32_receive_bin_response_called_AND_serial_modem_receive_started_THEN_ESP32_TASK_STARTED_returned_AND_response_info_reset);
-    // RUN_TEST(WHEN_esp32_receive_bin_response_called_AND_serial_modem_receive_busy_THEN_ESP32_TASK_BUSY_returned);
-    // RUN_TEST(WHEN_esp32_receive_bin_response_called_AND_serial_modem_rejected_THEN_ESP32_TASK_REJECTED_returned);
-    // RUN_TEST(WHEN_esp32_receive_bin_response_called_AND_esp_no_in_ESP32_AT_IDLE_state_THEN_ESP32_TASK_BUSY_returned);
-    //
-    // RUN_TEST(GIVEN_invalid_args_WHEN_esp32_is_send_complete_called_THEN_false_returned);
-    // RUN_TEST(GIVEN_ESP32_AT_STATE_state_AND_ESP32_AT_IDLE_state_WHEN_esp32_is_send_complete_called_THEN_true_returned_AND_send_status);
-    // RUN_TEST(GIVEN_invalid_args_WHEN_esp32_is_response_ready_called_THEN_false_returned);
-    // RUN_TEST(GIVEN_ESP32_AT_STATE_state_AND_ESP32_AT_IDLE_state_WHEN_esp32_is_response_ready_called_THEN_true_returned_AND_send_status);
-    //
-    // RUN_TEST(GIVEN_invalid_args_WHEN_esp32_get_response_called_THEN_false_returned);
-    // RUN_TEST(GIVEN_ESP32_AT_STATE_state_AND_ESP32_AT_IDLE_state_WHEN_esp32_get_response_called_THEN_true_returned_AND_response_and_response_length_returned);
+    RUN_TEST(GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_ok_response_parsed_THEN_transitions_to_ESP32_IDLE);
+    RUN_TEST(GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_error_response_parsed_THEN_transitions_to_ESP32_IDLE);
+    RUN_TEST(GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_read_max_amount_of_bytes_without_parsing_status_THEN_transitions_to_ESP32_IDLE_AND_response_overflow);
 
+    RUN_TEST(WHEN_esp32_send_binary_async_called_AND_binary_send_THEN_transitions_to_ESP32_IDLE);
+    RUN_TEST(WHEN_esp32_receive_bin_async_called_AND_ipd_message_parsed_THEN_transitions_to_ESP32_IDLE);
     return UNITY_END();
 }
