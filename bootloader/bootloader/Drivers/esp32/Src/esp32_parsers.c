@@ -1,5 +1,4 @@
 #include "esp32_parsers.h"
-#include "serial_modem.h"
 #include <stdint.h>
 #include <string.h>
 
@@ -18,13 +17,14 @@
 #define IPD_LEN     5U
 #define PROMPT_LEN  7U
 
-static bool find(uint8_t *heystack, uint16_t heystack_length, uint8_t *needle, uint16_t needle_len)
+static bool find(uint8_t *heystack, uint16_t heystack_length, uint8_t *needle, uint16_t needle_len, uint16_t *response_length)
 {
     if(!heystack || !needle) return false;
     if (needle_len == 0 || heystack_length < needle_len) return false;
 
     for (uint16_t i = 0; i <= heystack_length - needle_len; i++) {
         if (memcmp(heystack + i, needle, needle_len) == 0) {
+            if(response_length) *response_length = i + needle_len;
             return true;
         }
     }
@@ -32,7 +32,8 @@ static bool find(uint8_t *heystack, uint16_t heystack_length, uint8_t *needle, u
     return false;
 }
 
-bool parse_ipd_message(uint8_t *data, uint16_t length, uint8_t **out_bytes, uint16_t *out_data_length) {
+bool parse_ipd_message_with_length(uint8_t *data, uint16_t length, uint8_t **out_bytes, uint16_t *out_data_length, uint8_t **ipd_start, uint16_t *out_msg_length)
+{
     // +IPD,length:data
     // minimal valid message: +IPD,1:x - length>=8
     if(data == NULL || length < 8) return false;
@@ -44,6 +45,7 @@ bool parse_ipd_message(uint8_t *data, uint16_t length, uint8_t **out_bytes, uint
         if(memcmp(&data[i], IPD, IPD_LEN) == 0) {
             ipd_start_idx = i;
             ipd_found = true;
+            if(ipd_start) *ipd_start = data + i;
             break;
         }
     }
@@ -52,9 +54,8 @@ bool parse_ipd_message(uint8_t *data, uint16_t length, uint8_t **out_bytes, uint
         return false;
     }
 
-
     uint16_t parsed_length = 0;
-    uint16_t i = ipd_start_idx + 5;
+    uint16_t i = ipd_start_idx + IPD_LEN;
     while(i < length && data[i] != ':') {
         if(data[i] >= '0' && data[i] <= '9') {
             parsed_length = (parsed_length * 10) + (data[i] - '0');
@@ -68,37 +69,41 @@ bool parse_ipd_message(uint8_t *data, uint16_t length, uint8_t **out_bytes, uint
         return false;
     }
 
+    // we are at the first byte of data
+    i += 1;
 
-    uint16_t pre_data_length = i;
-    // there is not enough data
-
-    uint16_t ipd_length = pre_data_length + 1 + parsed_length;
-    if(ipd_length > length) {
+    // not enough data
+    if(i + parsed_length > length) {
         return false;
     }
-    uint8_t *actual_data = &data[pre_data_length + 1];
 
     if(out_bytes) {
-        *out_bytes = actual_data;
+        *out_bytes = data + i;
     }
+
+
     if(out_data_length) {
         *out_data_length = parsed_length;
+    }
+
+    if(out_msg_length) {
+        *out_msg_length = i + parsed_length - ipd_start_idx;
     }
 
     return true;
 }
 
-bool parse_at_status(uint8_t *data, uint16_t length, AtStatus *status)
+bool parse_at_status(uint8_t *data, uint16_t length, AtStatus *status, uint16_t *consumed_length)
 {
     if(!data || length == 0) return false;
 
-    if(find(data, length, OK, OK_LEN)) {
+    if(find(data, length, OK, OK_LEN, consumed_length)) {
         if(status) *status = AT_OK;
         return true;
-    } else if(find(data, length, ERROR, ERROR_LEN)) {
+    } else if(find(data, length, ERROR, ERROR_LEN, consumed_length)) {
         if(status) *status = AT_ERROR;
         return true;
-    } else if(find(data, length, BUSY_P, BUSY_LEN) || find(data, length, BUSY_S, BUSY_LEN)) {
+    } else if(find(data, length, BUSY_P, BUSY_LEN, consumed_length) || find(data, length, BUSY_S, BUSY_LEN, consumed_length)) {
         if(status) *status = AT_BUSY;
         return true;
     }
@@ -106,44 +111,26 @@ bool parse_at_status(uint8_t *data, uint16_t length, AtStatus *status)
     return false;
 }
 
-bool parse_prompt_status(uint8_t *data, uint16_t length, AtStatus *status) {
+bool parse_prompt_status(uint8_t *data, uint16_t length, AtStatus *status, uint16_t *consumed_length) {
     if(!data || length == 0) return false;
 
-    if(find(data, length, PROMPT, PROMPT_LEN)) {
+    if(find(data, length, PROMPT, PROMPT_LEN, consumed_length)) {
         if(status) *status = AT_OK;
         return true;
-    } else if(find(data, length, ERROR, ERROR_LEN)) {
+    } else if(find(data, length, ERROR, ERROR_LEN, consumed_length)) {
         if(status) *status = AT_ERROR;
         return true;
     }
     return false;
 }
 
-bool parse_bin_send_status(uint8_t *data, uint16_t length, AtStatus *status) {
+bool parse_bin_send_status(uint8_t *data, uint16_t length, AtStatus *status, uint16_t *consumed_length) {
     if(!data || length == 0) return false;
 
-    if(find(data, length, SEND_OK, SEND_OK_LEN)) {
+    if(find(data, length, SEND_OK, SEND_OK_LEN, consumed_length)) {
         if(status) *status = AT_OK;
         return true;
-    } else if(find(data, length, ERROR, ERROR_LEN)) {
-        if(status) *status = AT_ERROR;
-        return true;
-    }
-    return false;
-}
-
-bool parse_bin_response(uint8_t *data, uint16_t length, AtStatus *status, uint8_t **payload, uint16_t *payload_length) {
-    if(!data || length < 7) return false;
-
-    uint8_t *tmp_payload;
-    uint16_t tmp_payload_length;
-
-    if(parse_ipd_message(data, length, &tmp_payload, &tmp_payload_length)) {
-        if(payload) *payload = tmp_payload;
-        if(payload_length) *payload_length = tmp_payload_length;
-        if(status) *status = AT_OK;
-        return true;
-    } else if(find(data, length, ERROR, ERROR_LEN)) {
+    } else if(find(data, length, ERROR, ERROR_LEN, consumed_length)) {
         if(status) *status = AT_ERROR;
         return true;
     }
