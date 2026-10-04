@@ -23,7 +23,14 @@ typedef enum {
     ESP32_ERROR,
     ESP32_TIMEOUT,
     ESP32_OVERFLOW
-} Esp32Status;;
+} Esp32Status;
+
+typedef enum {
+    ESP32_WIFI_DISCONNECTED,
+    ESP32_WIFI_CONNECTED,
+    ESP32_TCP_CONNECTED,
+    ESP32_TCP_DISCONNECTED
+} Esp32NetworkEvent;
 
 typedef enum {
     ESP32_TASK_STARTED,
@@ -31,8 +38,9 @@ typedef enum {
     ESP32_TASK_REJECTED,
 } Esp32TaskStatus;
 
-typedef void (*Esp32AtCallback)(Esp32Status status, uint8_t *data, uint16_t length);
+typedef void (*Esp32AtCallback)(Esp32Status status, uint8_t *data, uint16_t length, void *context);
 typedef void (*Esp32IpdCallback)(uint8_t *data, uint16_t length, void *context);
+typedef void (*Esp32NetworkEventCallback)(Esp32NetworkEvent event, void *context);
 
 typedef struct {
     Uart *uart;
@@ -40,6 +48,7 @@ typedef struct {
 
     Esp32IpdCallback ipd_callback;
     void *context;
+    Esp32NetworkEventCallback network_callback;
 
     Esp32AtCallback at_callback;
 
@@ -64,7 +73,7 @@ typedef struct {
  *
  * @return if initialized
  */
-bool esp32_init(Esp32 *esp32, Uart *uart, Esp32IpdCallback ipd_callback, void *context);
+bool esp32_init(Esp32 *esp32, Uart *uart, Esp32IpdCallback ipd_callback, Esp32NetworkEventCallback network_callback, void *context);
 
 /**
  * Ticker for Esp32 instance.
@@ -90,14 +99,5 @@ Esp32TaskStatus esp32_send_at_command_async(Esp32 *esp32, uint8_t *command, uint
  *      - ESP32_TASK_REJECTED - if task not scheduled because params or esp32 state incorrect
  */
 Esp32TaskStatus esp32_send_binary_async(Esp32 *esp32, uint8_t *payload, uint16_t length, Esp32AtCallback callback, uint32_t timeout_ms);
-
-/**
- * Checks if send is completed. If send completed returns its send status.
- *
- * @param send_status - returns send status if send completed.
- *
- * @return if send is completed
- */
-bool esp32_is_send_complete(const Esp32 *esp32);
 
 #endif // ESP32_H

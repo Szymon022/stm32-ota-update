@@ -9,15 +9,16 @@
 #define IPD_HEADER      "+IPD,"
 #define IPD_HEADER_LEN  5
 
-bool esp32_init(Esp32 *esp32, Uart *uart, Esp32IpdCallback ipd_callback, void *context) 
+bool esp32_init(Esp32 *esp32, Uart *uart, Esp32IpdCallback ipd_callback, Esp32NetworkEventCallback network_callback, void *context) 
 {
-    if(!esp32 || !uart || !ipd_callback) return false;
+    if(!esp32 || !uart || !ipd_callback || !network_callback) return false;
 
     esp32->uart = uart;
     esp32->state = ESP32_IDLE;
 
     esp32->ipd_callback = ipd_callback;
     esp32->context = context;
+    esp32->network_callback = network_callback;
 
     esp32->send_length = 0;
     esp32->total_send = 0;
@@ -53,6 +54,33 @@ static void consume_ipd_messages(Esp32 *esp32)
     }
 }
 
+static void consume_network_events(Esp32 *esp32)
+{
+    AtNetworkEvent event;
+    uint8_t *event_start;
+    uint16_t event_length;
+    while(parse_network_event(esp32->response_buffer, esp32->response_length, &event, &event_start, &event_length)) {
+        if(event != AT_WIFI_CONNECTED) {
+            if(event == AT_WIFI_DISCONNECT) {
+                esp32->network_callback(ESP32_WIFI_DISCONNECTED, esp32->context);
+            } else if(event == AT_WIFI_GOT_IP) {
+                esp32->network_callback(ESP32_WIFI_CONNECTED, esp32->context);
+            } else if(event == AT_TCP_CONNECTED) {
+                esp32->network_callback(ESP32_TCP_CONNECTED, esp32->context);
+            } else if(event == AT_TCP_CLOSED) {
+                esp32->network_callback(ESP32_TCP_DISCONNECTED, esp32->context);
+            }
+        }
+
+        uint16_t event_offset = event_start - esp32->response_buffer;
+        uint16_t bytes_after_event = esp32->response_length - event_offset - event_length;
+
+        memmove(event_start, event_start + event_length, bytes_after_event);
+        esp32->response_length -= event_length;
+        esp32->response_buffer[esp32->response_length] = '\0';
+    }
+}
+
 void esp32_tick(Esp32 *esp32) {
     if(!esp32) return;
 
@@ -66,6 +94,7 @@ void esp32_tick(Esp32 *esp32) {
         if(read_in_tick > 0) {
             esp32->last_uart_activity_ms = HAL_GetTick();
             consume_ipd_messages(esp32);
+            consume_network_events(esp32);
         }
     }
 
@@ -83,7 +112,7 @@ void esp32_tick(Esp32 *esp32) {
 
             if(written == 0) {
                 if (current_time - esp32->last_uart_activity_ms > esp32->timeout_ms) {
-                    esp32->at_callback(ESP32_TIMEOUT, NULL, 0);
+                    esp32->at_callback(ESP32_TIMEOUT, NULL, 0, esp32->context);
                     esp32->response_length = 0;
                     esp32->state = ESP32_IDLE;
                 }
@@ -102,7 +131,7 @@ void esp32_tick(Esp32 *esp32) {
         {
             if(read_in_tick == 0) {
                 if(current_time - esp32->last_uart_activity_ms > esp32->timeout_ms) {
-                    esp32->at_callback(ESP32_TIMEOUT, NULL, 0);
+                    esp32->at_callback(ESP32_TIMEOUT, NULL, 0, esp32->context);
                     esp32->response_length = 0;
                     esp32->state = ESP32_IDLE;
                 }
@@ -112,11 +141,11 @@ void esp32_tick(Esp32 *esp32) {
             AtStatus status;
             uint16_t consumed_length;
             if(parse_at_status(esp32->response_buffer, esp32->response_length, &status, &consumed_length) && status != AT_BUSY) {
-                esp32->at_callback(status == AT_OK ? ESP32_OK : ESP32_ERROR, esp32->response_buffer, consumed_length);
+                esp32->at_callback(status == AT_OK ? ESP32_OK : ESP32_ERROR, esp32->response_buffer, consumed_length, esp32->context);
                 consume_response(esp32, consumed_length);
                 esp32->state = ESP32_IDLE;
             } else if(esp32->response_length == ESP32_MAX_BUFFER_SIZE) {
-                esp32->at_callback(ESP32_OVERFLOW, NULL, 0);
+                esp32->at_callback(ESP32_OVERFLOW, NULL, 0, esp32->context);
                 esp32->response_length = 0;
                 uart_flush(esp32->uart);
                 esp32->state = ESP32_IDLE;
@@ -132,7 +161,7 @@ void esp32_tick(Esp32 *esp32) {
 
             if(written == 0) {
                 if(current_time - esp32->last_uart_activity_ms > esp32->timeout_ms) {
-                    esp32->at_callback(ESP32_TIMEOUT, NULL, 0);
+                    esp32->at_callback(ESP32_TIMEOUT, NULL, 0, esp32->context);
                     esp32->response_length = 0;
                     esp32->state = ESP32_IDLE;
                 }
@@ -151,7 +180,7 @@ void esp32_tick(Esp32 *esp32) {
         {
             if(read_in_tick == 0) {
                 if(current_time - esp32->last_uart_activity_ms > esp32->timeout_ms) {
-                    esp32->at_callback(ESP32_TIMEOUT, NULL, 0);
+                    esp32->at_callback(ESP32_TIMEOUT, NULL, 0, esp32->context);
                     esp32->response_length = 0;
                     esp32->state = ESP32_IDLE;
                 }
@@ -166,11 +195,11 @@ void esp32_tick(Esp32 *esp32) {
                     esp32->state = ESP32_SENDING_BIN;
                     break;
                 }
-                esp32->at_callback(ESP32_ERROR, NULL, 0);
+                esp32->at_callback(ESP32_ERROR, NULL, 0, esp32->context);
                 consume_response(esp32, consumed_length);
                 esp32->state = ESP32_IDLE;
             } else if(esp32->response_length == ESP32_MAX_BUFFER_SIZE) {
-                esp32->at_callback(ESP32_OVERFLOW, NULL, 0);
+                esp32->at_callback(ESP32_OVERFLOW, NULL, 0, esp32->context);
                 esp32->response_length = 0;
                 uart_flush(esp32->uart);
                 esp32->state = ESP32_IDLE;
@@ -185,7 +214,7 @@ void esp32_tick(Esp32 *esp32) {
 
             if(written == 0) {
                 if(current_time - esp32->last_uart_activity_ms > esp32->timeout_ms) {
-                    esp32->at_callback(ESP32_TIMEOUT, NULL, 0);
+                    esp32->at_callback(ESP32_TIMEOUT, NULL, 0, esp32->context);
                     esp32->response_length = 0;
                     esp32->state = ESP32_IDLE;
                 }
@@ -205,7 +234,7 @@ void esp32_tick(Esp32 *esp32) {
         {
             if(read_in_tick == 0) {
                 if(current_time - esp32->last_uart_activity_ms > esp32->timeout_ms) {
-                    esp32->at_callback(ESP32_TIMEOUT, NULL, 0);
+                    esp32->at_callback(ESP32_TIMEOUT, NULL, 0, esp32->context);
                     esp32->response_length = 0;
                     esp32->state = ESP32_IDLE;
                 }
@@ -215,11 +244,11 @@ void esp32_tick(Esp32 *esp32) {
             AtStatus status;
             uint16_t consumed_length;
             if(parse_bin_send_status(esp32->response_buffer, esp32->response_length, &status, &consumed_length)) {
-                esp32->at_callback(status == AT_OK ? ESP32_OK : ESP32_ERROR, NULL, 0);
+                esp32->at_callback(status == AT_OK ? ESP32_OK : ESP32_ERROR, NULL, 0, esp32->context);
                 consume_response(esp32, consumed_length);
                 esp32->state = ESP32_IDLE;
             } else if(esp32->response_length == ESP32_MAX_BUFFER_SIZE) {
-                esp32->at_callback(ESP32_OVERFLOW, NULL, 0);
+                esp32->at_callback(ESP32_OVERFLOW, NULL, 0, esp32->context);
                 esp32->response_length = 0;
                 uart_flush(esp32->uart);
                 esp32->state = ESP32_IDLE;
@@ -272,11 +301,5 @@ Esp32TaskStatus esp32_send_binary_async(Esp32 *esp32, uint8_t *payload, uint16_t
     esp32->at_callback = callback;
 
     return ESP32_TASK_STARTED;
-}
-
-bool esp32_is_send_complete(const Esp32 *esp32)
-{
-    if(!esp32 || esp32->state != ESP32_IDLE) return false;
-    return true;
 }
 
