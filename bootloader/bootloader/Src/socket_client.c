@@ -1,21 +1,66 @@
 #include "socket_client.h"
-#include "crc.h"
 #include "esp32.h"
 #include "packet.h"
 #include "packet_defs.h"
 #include <stdint.h>
-#include <stdio.h>
 #include <string.h>
 
 #define AT_TCP_CONNECT(ip, port) "AT+CIPSTART=\"TCP\",\"%s\",%s\r\n", (ip), (port)
 #define AT_TCP_CLOSE "AT+CIPCLOSE=0\r\n"
 #define AT_TCP_CLOSE_LENGTH sizeof(AT_TCP_CLOSE)
 
+static void ipd_callback(uint8_t *data, uint16_t length, void *context)
+{
+    //append incoming bytes to framer
+}
+
+static void network_callback(Esp32NetworkEvent event, void *context)
+{
+    if(!context) return;
+
+    SocketClient *client = context;
+
+    if(event == ESP32_TCP_CONNECTED) {
+        client->connection_state = SOCKET_CONNECTED;
+    } else if(event == ESP32_TCP_DISCONNECTED) {
+        client->connection_state = SOCKET_DISCONNECTED;
+    } else if(event == ESP32_WIFI_DISCONNECTED) {
+        client->connection_state = SOCKET_DISCONNECTED;
+    }
+}
+
+static void on_connect_response(Esp32Status status, uint8_t *response, uint16_t response_length, void *context)
+{
+    if(!context) return;
+    SocketClient *client = context;
+
+    if(status == ESP32_OK) {
+        client->connection_state = SOCKET_CONNECTED;      
+    } else {
+        client->connection_state = SOCKET_DISCONNECTED;
+    }
+}
+
+static void on_disconnect_response(Esp32Status status, uint8_t *response, uint16_t response_length, void *context)
+{
+    if(!context) return;
+    SocketClient *client = context;
+
+    // ESP32_ERROR -> closing closed connection
+    // ESP32_OK -> disconnected
+    // ESP32_OVERFLOW -> assume disconected
+    // ESP32_TIEOUT -> esp32 is disconnected anyway
+    client->connection_state = SOCKET_DISCONNECTED;
+}
+
 bool socket_init(SocketClient *client, Esp32 *esp32)
 {
     if(!client || !esp32) return false;
 
     client->esp32 = esp32;
+    client->esp32->ipd_callback = ipd_callback;
+    client->esp32->network_callback = network_callback;
+    client->esp32->context = client;
 
     client->sequence_number = 0;
     client->last_received_sequence_number = -1;
@@ -66,33 +111,35 @@ static void handle_connected_state(SocketClient *client)
     switch(client->state) {
         case SOCKET_SENDING:
         {
-            Esp32SendStatus send_status;
-            if(!esp32_is_send_complete(client->esp32, &send_status)) {
-                break;
-            }
-
-            if(send_status != ESP32_SEND_OK) {
-                client->state = SOCKET_IDLE;
-                break;
-            }
-
-            Esp32TaskStatus status = esp32_receive_bin_response_async(client->esp32, 5000);
-
-            if(status == ESP32_TASK_STARTED) {
-                client->state = SOCKET_RECEIVING_STATUS;
-                break;
-            } else if(status == ESP32_TASK_BUSY) {
-                break;
-            } else {
-                client->state = SOCKET_IDLE;
-                break;
-            }
-
+            // just wait for send completion
             break;
+            // Esp32SendStatus send_status;
+            // if(!esp32_is_send_complete(client->esp32, &send_status)) {
+            //     break;
+            // }
+            //
+            // if(send_status != ESP32_SEND_OK) {
+            //     client->state = SOCKET_IDLE;
+            //     break;
+            // }
+            //
+            // Esp32TaskStatus status = esp32_receive_bin_response_async(client->esp32, 5000);
+            //
+            // if(status == ESP32_TASK_STARTED) {
+            //     client->state = SOCKET_RECEIVING_STATUS;
+            //     break;
+            // } else if(status == ESP32_TASK_BUSY) {
+            //     break;
+            // } else {
+            //     client->state = SOCKET_IDLE;
+            //     break;
+            // }
+            // break;
         }
 
         case SOCKET_RECEIVING_STATUS:
         {
+
             Esp32ResponseStatus response_status;
             if(!esp32_is_response_ready(client->esp32, &response_status)) {
                 break;
@@ -104,11 +151,6 @@ static void handle_connected_state(SocketClient *client)
             }
 
             esp32_get_response(client->esp32, client->response_buffer, sizeof(client->response_buffer), &client->response_length);
-
-            if(!packet_from_bytes(client->response_buffer, client->response_length, &client->received_packet)) {
-                client->state = SOCKET_IDLE;
-                break;
-            }
 
             client->state = SOCKET_PROCESSING_STATUS;
             break;
@@ -320,35 +362,14 @@ void socket_tick(SocketClient *client)
             break;
         }
 
-        case SOCKET_CONNECTING_SEND:
-        {
-            handle_send_connection_change(client, /*on_success*/SOCKET_CONNECTING_RECEIVE, /*on_error*/SOCKET_DISCONNECTED);
+        case SOCKET_CONNECTING:
             break;
-        }
 
-
-        case SOCKET_CONNECTING_RECEIVE:
-        {
-            handle_receive_connection_change(client, /*on_success*/SOCKET_CONNECTED, /*on_error*/SOCKET_DISCONNECTED);
+        case SOCKET_DISCONNECTING:
             break;
-        }
-
-        case SOCKET_DISCONNECTING_SEND:
-        {
-            handle_send_connection_change(client, /*on_success*/SOCKET_DISCONNECTING_RECEIVE, /*on_error*/SOCKET_CONNECTED);
-            break;
-        }
-
-        case SOCKET_DISCONNECTING_RECEIVE:
-        {
-            handle_receive_connection_change(client, /*on_success*/SOCKET_DISCONNECTED, /*on_error*/SOCKET_CONNECTED);
-            break;
-        }
 
         default:
-        {
             break;
-        }
     }
     esp32_tick(client->esp32);
 }
@@ -361,7 +382,7 @@ SocketTaskStatus socket_connect(SocketClient *client, const char *ip, const char
     uint16_t length = snprintf((char *)client->send_buffer, sizeof(client->send_buffer), AT_TCP_CONNECT(ip, port));
     client->send_length = length;
 
-    Esp32TaskStatus status = esp32_send_at_command_async(client->esp32, client->send_buffer, client->send_length, 5000);
+    Esp32TaskStatus status = esp32_send_at_command_async(client->esp32, client->send_buffer, client->send_length, on_connect_response, 5000);
 
     if(status == ESP32_TASK_STARTED) {
         client->connection_state = SOCKET_CONNECTING_SEND;
@@ -378,10 +399,10 @@ SocketTaskStatus socket_disconnect(SocketClient *client)
     if(!client) return SOCKET_TASK_REJECTED;
     if(client->state != SOCKET_IDLE || !socket_is_connected(client)) return SOCKET_TASK_REJECTED;
 
-    Esp32TaskStatus status = esp32_send_at_command_async(client->esp32, (uint8_t *)AT_TCP_CLOSE, AT_TCP_CLOSE_LENGTH, 5000);
+    Esp32TaskStatus status = esp32_send_at_command_async(client->esp32, (uint8_t *)AT_TCP_CLOSE, AT_TCP_CLOSE_LENGTH, on_disconnect_response, 5000);
 
     if(status == ESP32_TASK_STARTED) {
-        client->connection_state = SOCKET_DISCONNECTING_SEND;
+        client->connection_state = SOCKET_DISCONNECTING;
         return SOCKET_TASK_STARTED;
     } else if(status == ESP32_TASK_BUSY) {
         return SOCKET_TASK_BUSY;
@@ -455,33 +476,3 @@ SocketTaskStatus socket_receive(SocketClient *client)
         return SOCKET_TASK_REJECTED;
     }
 }
-
-bool socket_get_response(SocketClient *client, uint8_t **data, uint16_t *length, SocketStatus *status)
-{
-    if(!client) return false;
-
-    SocketStatus tmp_status;
-    if(client->state != SOCKET_IDLE || client->response_status == SOCKET_STATUS_UNAVAILABLE) {
-        tmp_status = SOCKET_STATUS_UNAVAILABLE;
-        return false;
-    } else {
-        tmp_status = client->response_status;
-    }
-
-    if(status) {
-        *status = tmp_status;
-    }
-
-    if(client->response_status == SOCKET_STATUS_OK) {
-        if(data) {
-            *data = client->received_packet.data;
-        }
-
-        if(length) {
-            *length = client->received_packet.length;
-        }
-    }
-
-    return true;
-}
-

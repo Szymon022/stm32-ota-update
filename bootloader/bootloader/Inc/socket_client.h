@@ -25,10 +25,8 @@ typedef enum {
 typedef enum {
     SOCKET_DISCONNECTED,
     SOCKET_CONNECTED,
-    SOCKET_DISCONNECTING_SEND,
-    SOCKET_DISCONNECTING_RECEIVE,
-    SOCKET_CONNECTING_SEND,
-    SOCKET_CONNECTING_RECEIVE,
+    SOCKET_DISCONNECTING,
+    SOCKET_CONNECTING,
 } SocketConnectionState;
 
 typedef enum {
@@ -77,7 +75,5 @@ bool socket_is_connected(const SocketClient *client);
 
 SocketTaskStatus socket_send(SocketClient *client, uint8_t *data, uint16_t length);
 SocketTaskStatus socket_receive(SocketClient *client);
-
-bool socket_get_response(SocketClient *client, uint8_t **data, uint16_t *length, SocketStatus *status);
 
 #endif // SOCKET_CLIENT_H

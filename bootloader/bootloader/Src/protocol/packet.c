@@ -113,8 +113,6 @@ bool packet_from_bytes(uint8_t *bytes, const uint16_t length, Packet *packet)
     return true;
 }
 
-
-
 bool packet_to_bytes(const Packet *packet, uint8_t *bytes, uint16_t max_length, uint16_t *length)
 {
     if(!packet || !bytes || !length) return false;
