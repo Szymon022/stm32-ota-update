@@ -11,7 +11,7 @@
 
 bool esp32_init(Esp32 *esp32, Uart *uart, Esp32IpdCallback ipd_callback, void *context) 
 {
-    if(!esp32 || !uart) return false;
+    if(!esp32 || !uart || !ipd_callback) return false;
 
     esp32->uart = uart;
     esp32->state = ESP32_IDLE;
