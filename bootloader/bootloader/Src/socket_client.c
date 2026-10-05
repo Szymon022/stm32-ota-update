@@ -99,7 +99,7 @@ static void on_send_status_packet(Esp32Status status, uint8_t *data, uint16_t le
     }
 }
 
-bool socket_init(SocketClient *client, Esp32 *esp32, void *context)
+bool socket_init(SocketClient *client, Esp32 *esp32, SocketClientDataReceived data_callback, void *context)
 {
     if(!client || !esp32) return false;
 
@@ -111,6 +111,7 @@ bool socket_init(SocketClient *client, Esp32 *esp32, void *context)
     client->esp32->context = client;
 
     client->context = context;
+    client->data_callback = data_callback;
 
     client->sequence_number = 0;
     client->last_received_sequence_number = -1;
@@ -119,10 +120,6 @@ bool socket_init(SocketClient *client, Esp32 *esp32, void *context)
     memset(&client->received_packet, 0, sizeof(client->received_packet));
 
     client->send_callback = NULL;
-
-    client->response_length = 0;
-    client->response_cached = false;
-
     client->status_length = 0;
 
     client->resend_counter = 0;
@@ -240,8 +237,9 @@ static void handle_connected_state(SocketClient *client)
                             client->send_callback = NULL;
                         }
 
-                        client->response_cached = true;
-                        client->response_status = SOCKET_STATUS_OK;
+                        if(client->data_callback) {
+                            client->data_callback(SOCKET_STATUS_OK, packet->data, packet->length, client->context);
+                        }
                     }
                     framer_consume_packet(&client->framer);
                     break;
@@ -307,7 +305,9 @@ static void handle_connected_state(SocketClient *client)
                 // Got the packet we wanted - send ack with received sequence number
                 if(!send_status_packet(client, ACK, packet->sequence_number, SOCKET_IDLE)) break;
                 client->last_received_sequence_number = packet->sequence_number;
-                client->response_status = SOCKET_STATUS_OK;
+                if(client->data_callback) {
+                    client->data_callback(SOCKET_STATUS_OK, packet->data, packet->length, client->context);
+                }
             }
             framer_consume_packet(&client->framer);
             break;
@@ -409,7 +409,6 @@ SocketTaskStatus socket_send(SocketClient *client, uint8_t *data, uint16_t lengt
 
     Esp32TaskStatus status = esp32_send_binary_async(client->esp32, client->send_buffer, client->send_length, on_send, 5000);
     if(status == ESP32_TASK_STARTED) {
-        client->response_cached = false;
         client->send_callback = callback;
         client->resend_counter = 0;
         client->last_send_sequence_number = client->sequence_number++;

@@ -54,6 +54,7 @@ typedef struct {
     uint8_t send_buffer[MAX_BUFFER_LENGTH];
     uint16_t send_length;
 
+    SocketClientDataReceived data_callback;
     SocketClientSendCallback send_callback;
     void *context;
 
@@ -62,17 +63,13 @@ typedef struct {
     SocketState on_status_send;
 
     Packet received_packet;
-    uint8_t response_buffer[MAX_BUFFER_LENGTH];
-    uint16_t response_length;
-    SocketStatus response_status;
-    bool response_cached;
     uint8_t resend_counter;
 
     SocketState state;
     SocketConnectionState connection_state;
 } SocketClient;
 
-bool socket_init(SocketClient *client, Esp32 *esp32, void *context);
+bool socket_init(SocketClient *client, Esp32 *esp32, SocketClientDataReceived data_callback, void *context);
 void socket_tick(SocketClient *client);
 
 SocketTaskStatus socket_connect(SocketClient *client, const char *ip, const char *port);
