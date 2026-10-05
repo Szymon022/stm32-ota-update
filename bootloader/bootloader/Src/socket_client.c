@@ -1,5 +1,6 @@
 #include "socket_client.h"
 #include "esp32.h"
+#include "framer.h"
 #include "packet.h"
 #include "packet_defs.h"
 #include <stdint.h>
@@ -11,7 +12,9 @@
 
 static void ipd_callback(uint8_t *data, uint16_t length, void *context)
 {
-    //append incoming bytes to framer
+    if(!context) return;
+    SocketClient *client = context;
+    framer_feed_bytes(&client->framer, data, length);
 }
 
 static void network_callback(Esp32NetworkEvent event, void *context)
@@ -53,14 +56,45 @@ static void on_disconnect_response(Esp32Status status, uint8_t *response, uint16
     client->connection_state = SOCKET_DISCONNECTED;
 }
 
+static void on_send(Esp32Status status, uint8_t *unused, uint16_t unused_length, void *context)
+{
+    if(!context) return;
+    SocketClient *client = context;
+
+    if(status == ESP32_OK) {
+        client->state = SOCKET_RECEIVING_STATUS;
+    } else {
+        // connection probably dropped. network_callback will handle that if that's the case
+        client->state = SOCKET_IDLE;
+    }
+}
+
+static void on_send_status_packet(Esp32Status status, uint8_t *data, uint16_t length, void *context)
+{
+    (void)data;
+    (void)length;
+
+    if(!context) return;
+    SocketClient *client = context;
+
+    if(status == ESP32_OK) {
+        client->state = client->on_status_send;
+    } else {
+        client->state = SOCKET_IDLE;
+    }
+}
+
 bool socket_init(SocketClient *client, Esp32 *esp32)
 {
     if(!client || !esp32) return false;
+
+    if(!framer_init(&client->framer)) return false;
 
     client->esp32 = esp32;
     client->esp32->ipd_callback = ipd_callback;
     client->esp32->network_callback = network_callback;
     client->esp32->context = client;
+
 
     client->sequence_number = 0;
     client->last_received_sequence_number = -1;
@@ -82,25 +116,25 @@ bool socket_init(SocketClient *client, Esp32 *esp32)
     return true;
 }
 
-static void send_status_packet(SocketClient *client, PacketType type, uint8_t sequence_number, SocketState on_error, SocketState on_success) 
+static void send_status_packet(SocketClient *client, PacketType type, uint8_t sequence_number, SocketState on_success) 
 {
     Packet resend_packet;
     if(!packet_create_status(&resend_packet, type, sequence_number)) {
-        client->state = on_error;
+        client->state = SOCKET_IDLE;
         return;
     }
 
     if(!packet_to_bytes(&resend_packet, client->status_buffer, sizeof(client->status_buffer), &client->status_length)) {
-        client->state = on_error;
+        client->state = SOCKET_IDLE;
         return;
     }
 
-    Esp32TaskStatus status = esp32_send_binary_async(client->esp32, client->status_buffer, client->status_length, 5000);
+    Esp32TaskStatus status = esp32_send_binary_async(client->esp32, client->status_buffer, client->status_length, on_send_status_packet, 5000);
     if(status == ESP32_TASK_STARTED) {
         client->state = SOCKET_SENDING_STATUS;
         client->on_status_send = on_success;
     } else if(status == ESP32_TASK_REJECTED) {
-        client->state = on_error;
+        client->state = SOCKET_IDLE;
     }
 }
 
@@ -110,48 +144,16 @@ static void handle_connected_state(SocketClient *client)
 
     switch(client->state) {
         case SOCKET_SENDING:
-        {
             // just wait for send completion
             break;
-            // Esp32SendStatus send_status;
-            // if(!esp32_is_send_complete(client->esp32, &send_status)) {
-            //     break;
-            // }
-            //
-            // if(send_status != ESP32_SEND_OK) {
-            //     client->state = SOCKET_IDLE;
-            //     break;
-            // }
-            //
-            // Esp32TaskStatus status = esp32_receive_bin_response_async(client->esp32, 5000);
-            //
-            // if(status == ESP32_TASK_STARTED) {
-            //     client->state = SOCKET_RECEIVING_STATUS;
-            //     break;
-            // } else if(status == ESP32_TASK_BUSY) {
-            //     break;
-            // } else {
-            //     client->state = SOCKET_IDLE;
-            //     break;
-            // }
-            // break;
-        }
 
+        case SOCKET_SENDING_STATUS:
+            // just wait for status send
+            break;
+        
         case SOCKET_RECEIVING_STATUS:
         {
-
-            Esp32ResponseStatus response_status;
-            if(!esp32_is_response_ready(client->esp32, &response_status)) {
-                break;
-            }
-
-            if(response_status != ESP32_RESPONSE_OK) {
-                client->state = SOCKET_IDLE;
-                break;
-            }
-
-            esp32_get_response(client->esp32, client->response_buffer, sizeof(client->response_buffer), &client->response_length);
-
+            if(!framer_get_packet(&client->framer, &client->received_packet)) break;
             client->state = SOCKET_PROCESSING_STATUS;
             break;
         }
@@ -166,6 +168,7 @@ static void handle_connected_state(SocketClient *client)
                     client->state = SOCKET_IDLE;
                     break;
                 }
+                framer_consume_packet(&client->framer);
                 client->state = SOCKET_STARTING_RESEND;
                 break;
             } 
@@ -178,17 +181,20 @@ static void handle_connected_state(SocketClient *client)
                     if (packet->sequence_number == client->last_received_sequence_number) {
                         // Server is stuck waiting for our old ACK.
                         // Send the ACK to unstuck it, then resend our pending DATA packet.
-                        send_status_packet(client, ACK, packet->sequence_number, /*on_error=*/SOCKET_IDLE,/*on_success=*/SOCKET_STARTING_RESEND);
+                        send_status_packet(client, ACK, packet->sequence_number, SOCKET_STARTING_RESEND);
                     } else {
                         // Server sent NEW data, pending send was successful.
                         client->last_received_sequence_number = packet->sequence_number;
-                        send_status_packet(client, ACK, packet->sequence_number, /*on_error=*/SOCKET_IDLE, /*on_success=*/SOCKET_IDLE);
+                        send_status_packet(client, ACK, packet->sequence_number, SOCKET_IDLE);
+
                         client->response_cached = true;
                         client->response_status = SOCKET_STATUS_OK;
                     }
+                    framer_consume_packet(&client->framer);
                     break;
                 }
                 client->state = SOCKET_RECEIVING_STATUS;
+                framer_consume_packet(&client->framer);
                 break;
             }
 
@@ -199,13 +205,14 @@ static void handle_connected_state(SocketClient *client)
                 // server ACK some other packet. Ignore it, and receive status again
                 client->state = SOCKET_RECEIVING_STATUS;
             }
+            framer_consume_packet(&client->framer);
 
             break;
         }
 
         case SOCKET_STARTING_RESEND:
         {
-            Esp32TaskStatus status = esp32_send_binary_async(client->esp32, client->send_buffer, client->send_length, 5000);
+            Esp32TaskStatus status = esp32_send_binary_async(client->esp32, client->send_buffer, client->send_length, on_send, 5000);
             if(status == ESP32_TASK_STARTED) {
                 client->state = SOCKET_SENDING;
                 client->resend_counter++;
@@ -242,7 +249,7 @@ static void handle_connected_state(SocketClient *client)
         {
             Packet *packet = &client->received_packet;
             if(!packet_verify_crc(packet)) {
-                send_status_packet(client, RESEND, 0, /*on_error=*/SOCKET_IDLE, /*on_success=*/SOCKET_START_RECEIVING);
+                send_status_packet(client, RESEND, 0, SOCKET_START_RECEIVING);
                 break;
             } 
 
@@ -255,31 +262,14 @@ static void handle_connected_state(SocketClient *client)
 
             // Hadling reception of old packet: server didn't get last ACK - resend it with exact same sequence number.
             if(packet->sequence_number == client->last_received_sequence_number) {
-                send_status_packet(client, ACK, packet->sequence_number, /*on_error*/SOCKET_IDLE, /*on_success*/SOCKET_START_RECEIVING);
+                send_status_packet(client, ACK, packet->sequence_number, SOCKET_START_RECEIVING);
                 break;
             }
 
             // Got the packet we wanted - send ack with received sequence number
             client->last_received_sequence_number = packet->sequence_number;
-            send_status_packet(client, ACK, packet->sequence_number, /*on_error*/SOCKET_IDLE, /*on_success*/SOCKET_IDLE);
+            send_status_packet(client, ACK, packet->sequence_number, SOCKET_IDLE);
             client->response_status = SOCKET_STATUS_OK;
-            break;
-        }
-        
-        case SOCKET_SENDING_STATUS:
-        {
-            Esp32SendStatus send_status;
-            if(!esp32_is_send_complete(client->esp32, &send_status)) {
-                break;
-            }
-
-            if(send_status != ESP32_SEND_OK) {
-                client->state = SOCKET_IDLE;
-                break;
-            }
-
-            client->state = client->on_status_send;
-
             break;
         }
         
@@ -302,50 +292,6 @@ static void handle_connected_state(SocketClient *client)
         }
     }
     esp32_tick(client->esp32);
-}
-
-static void handle_send_connection_change(SocketClient *client, SocketConnectionState on_success, SocketConnectionState on_error)
-{
-    if(!client || on_error == on_success) return;
-
-    Esp32SendStatus send_status;
-    if(!esp32_is_send_complete(client->esp32, &send_status)) {
-        return;
-    }
-
-    if(send_status != ESP32_SEND_OK) {
-        client->connection_state = on_error;
-        return;
-    }
-
-    Esp32TaskStatus status = esp32_receive_at_response_async(client->esp32, 5000);
-    if(status == ESP32_TASK_STARTED) {
-        client->connection_state = on_success;
-    } else if(status == ESP32_TASK_REJECTED) {
-        client->connection_state = on_error;
-    }
-    return;
-}
-
-static void handle_receive_connection_change(SocketClient *client, SocketConnectionState on_success, SocketConnectionState on_error)
-{
-    if(!client || on_error == on_success) return;
-
-    Esp32ResponseStatus response_status;
-    if(!esp32_is_response_ready(client->esp32, &response_status)) {
-        return;
-    }
-
-    if(response_status != ESP32_RESPONSE_OK) {
-        client->connection_state = on_error;
-        return;
-    }
-
-    client->connection_state = on_success;
-    client->last_received_sequence_number = -1;
-    client->last_send_sequence_number = -1;
-    client->sequence_number = 0;
-    return;
 }
 
 void socket_tick(SocketClient *client) 
@@ -385,7 +331,7 @@ SocketTaskStatus socket_connect(SocketClient *client, const char *ip, const char
     Esp32TaskStatus status = esp32_send_at_command_async(client->esp32, client->send_buffer, client->send_length, on_connect_response, 5000);
 
     if(status == ESP32_TASK_STARTED) {
-        client->connection_state = SOCKET_CONNECTING_SEND;
+        client->connection_state = SOCKET_CONNECTING;
         return SOCKET_TASK_STARTED;
     } else if(status == ESP32_TASK_BUSY) {
         return SOCKET_TASK_BUSY;
@@ -436,7 +382,7 @@ SocketTaskStatus socket_send(SocketClient *client, uint8_t *data, uint16_t lengt
         return SOCKET_TASK_REJECTED;
     }
 
-    Esp32TaskStatus status = esp32_send_binary_async(client->esp32, client->send_buffer, client->send_length, 5000);
+    Esp32TaskStatus status = esp32_send_binary_async(client->esp32, client->send_buffer, client->send_length, on_send, 5000);
     if(status == ESP32_TASK_STARTED) {
         client->response_cached = false;
         client->response_status = SOCKET_STATUS_UNAVAILABLE;

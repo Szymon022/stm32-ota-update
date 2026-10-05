@@ -18,7 +18,6 @@ typedef enum {
 } Esp32State;
 
 typedef enum {
-    ESP32_PENDING,
     ESP32_OK,
     ESP32_ERROR,
     ESP32_TIMEOUT,

@@ -2,6 +2,7 @@
 #define SOCKET_CLIENT_H
 
 #include "esp32.h"
+#include "framer.h"
 #include "packet_defs.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -42,6 +43,7 @@ typedef enum {
 
 typedef struct {
     Esp32 *esp32;
+    Framer framer;
 
     uint8_t sequence_number;
     int16_t last_send_sequence_number;
