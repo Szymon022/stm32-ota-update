@@ -39,6 +39,7 @@ typedef enum {
     SOCKET_STATUS_OVERFLOW
 } SocketStatus;
 
+typedef void (*SocketConnectionCallback)(bool is_connected, void *context);
 typedef void (*SocketClientSendCallback)(SocketStatus status, void *context);
 typedef void (*SocketClientDataReceived)(SocketStatus status, uint8_t *data, uint16_t length, void *context);
 
@@ -54,6 +55,7 @@ typedef struct {
     uint8_t send_buffer[MAX_BUFFER_LENGTH];
     uint16_t send_length;
 
+    SocketConnectionCallback connection_callback;
     SocketClientDataReceived data_callback;
     SocketClientSendCallback send_callback;
     void *context;
@@ -69,7 +71,7 @@ typedef struct {
     SocketConnectionState connection_state;
 } SocketClient;
 
-bool socket_init(SocketClient *client, Esp32 *esp32, SocketClientDataReceived data_callback, void *context);
+bool socket_init(SocketClient *client, Esp32 *esp32, SocketConnectionCallback connection_callback, SocketClientDataReceived data_callback, void *context);
 void socket_tick(SocketClient *client);
 
 SocketTaskStatus socket_connect(SocketClient *client, const char *ip, const char *port);

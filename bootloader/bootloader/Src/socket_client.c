@@ -18,6 +18,22 @@ static void ipd_callback(uint8_t *data, uint16_t length, void *context)
     framer_feed_bytes(&client->framer, data, length);
 }
 
+static void set_connection_state(SocketClient *client, SocketConnectionState new_state)
+{
+    if(!client) return;
+
+    if(client->connection_state != new_state) {
+        client->connection_state = new_state;
+        if(!client->connection_callback) return;
+
+        if(new_state == SOCKET_CONNECTED) {
+            client->connection_callback(true, client->context);
+        } else if(new_state == SOCKET_DISCONNECTED) {
+            client->connection_callback(false, client->context);
+        }
+    }
+}
+
 static void network_callback(Esp32NetworkEvent event, void *context)
 {
     if(!context) return;
@@ -25,11 +41,11 @@ static void network_callback(Esp32NetworkEvent event, void *context)
     SocketClient *client = context;
 
     if(event == ESP32_TCP_CONNECTED) {
-        client->connection_state = SOCKET_CONNECTED;
+        set_connection_state(client, SOCKET_CONNECTED);
     } else if(event == ESP32_TCP_DISCONNECTED) {
-        client->connection_state = SOCKET_DISCONNECTED;
+        set_connection_state(client, SOCKET_DISCONNECTED);
     } else if(event == ESP32_WIFI_DISCONNECTED) {
-        client->connection_state = SOCKET_DISCONNECTED;
+        set_connection_state(client, SOCKET_DISCONNECTED);
     }
 }
 
@@ -39,9 +55,9 @@ static void on_connect_response(Esp32Status status, uint8_t *response, uint16_t 
     SocketClient *client = context;
 
     if(status == ESP32_OK) {
-        client->connection_state = SOCKET_CONNECTED;      
+        set_connection_state(client, SOCKET_CONNECTED);
     } else {
-        client->connection_state = SOCKET_DISCONNECTED;
+        set_connection_state(client, SOCKET_DISCONNECTED);
     }
 }
 
@@ -54,7 +70,7 @@ static void on_disconnect_response(Esp32Status status, uint8_t *response, uint16
     // ESP32_OK -> disconnected
     // ESP32_OVERFLOW -> assume disconected
     // ESP32_TIEOUT -> esp32 is disconnected anyway
-    client->connection_state = SOCKET_DISCONNECTED;
+    set_connection_state(client, SOCKET_DISCONNECTED);
 }
 
 static void on_send(Esp32Status status, uint8_t *data, uint16_t length, void *context)
@@ -99,7 +115,7 @@ static void on_send_status_packet(Esp32Status status, uint8_t *data, uint16_t le
     }
 }
 
-bool socket_init(SocketClient *client, Esp32 *esp32, SocketClientDataReceived data_callback, void *context)
+bool socket_init(SocketClient *client, Esp32 *esp32, SocketConnectionCallback conenction_callback, SocketClientDataReceived data_callback, void *context)
 {
     if(!client || !esp32) return false;
 
@@ -111,6 +127,7 @@ bool socket_init(SocketClient *client, Esp32 *esp32, SocketClientDataReceived da
     client->esp32->context = client;
 
     client->context = context;
+    client->connection_callback = conenction_callback;
     client->data_callback = data_callback;
 
     client->sequence_number = 0;
@@ -191,7 +208,7 @@ static void handle_connected_state(SocketClient *client)
                         client->send_callback = NULL;
                     }
                     client->state = SOCKET_IDLE;
-                    client->connection_state = SOCKET_DISCONNECTED;
+                    set_connection_state(client, SOCKET_DISCONNECTED);
                 }
             }
 
