@@ -33,9 +33,14 @@ typedef enum {
 } SocketTaskStatus;
 
 typedef enum {
-    SOCKET_STATUS_UNAVAILABLE,
-    SOCKET_STATUS_OK
+    SOCKET_STATUS_OK,
+    SOCKET_STATUS_ERROR,
+    SOCKET_STATUS_TIMEOUT,
+    SOCKET_STATUS_OVERFLOW
 } SocketStatus;
+
+typedef void (*SocketClientSendCallback)(SocketStatus status, void *context);
+typedef void (*SocketClientDataReceived)(SocketStatus status, uint8_t *data, uint16_t length, void *context);
 
 typedef struct {
     Esp32 *esp32;
@@ -48,6 +53,9 @@ typedef struct {
 
     uint8_t send_buffer[MAX_BUFFER_LENGTH];
     uint16_t send_length;
+
+    SocketClientSendCallback send_callback;
+    void *context;
 
     uint8_t status_buffer[32];
     uint16_t status_length;
@@ -64,7 +72,7 @@ typedef struct {
     SocketConnectionState connection_state;
 } SocketClient;
 
-bool socket_init(SocketClient *client, Esp32 *esp32);
+bool socket_init(SocketClient *client, Esp32 *esp32, void *context);
 void socket_tick(SocketClient *client);
 
 SocketTaskStatus socket_connect(SocketClient *client, const char *ip, const char *port);
@@ -72,6 +80,6 @@ SocketTaskStatus socket_disconnect(SocketClient *client);
 
 bool socket_is_connected(const SocketClient *client);
 
-SocketTaskStatus socket_send(SocketClient *client, uint8_t *data, uint16_t length);
+SocketTaskStatus socket_send(SocketClient *client, uint8_t *data, uint16_t length, SocketClientSendCallback callback);
 
 #endif // SOCKET_CLIENT_H
