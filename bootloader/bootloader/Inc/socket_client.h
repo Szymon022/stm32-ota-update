@@ -13,14 +13,10 @@
 typedef enum {
     SOCKET_IDLE,
     SOCKET_SENDING,
-    SOCKET_SENDING_STATUS,
     SOCKET_RECEIVING_STATUS,
     SOCKET_PROCESSING_STATUS,
-    SOCKET_START_RECEIVING,
     SOCKET_STARTING_RESEND,
-    SOCKET_RECEIVING,
     SOCKET_PROCESSING_RECEIVED_PACKET,
-    SOCKET_ERROR
 } SocketState;
 
 typedef enum {
@@ -48,6 +44,7 @@ typedef struct {
     uint8_t sequence_number;
     int16_t last_send_sequence_number;
     int16_t last_received_sequence_number;
+    uint32_t last_send_timestamp_ms;
 
     uint8_t send_buffer[MAX_BUFFER_LENGTH];
     uint16_t send_length;
@@ -76,6 +73,5 @@ SocketTaskStatus socket_disconnect(SocketClient *client);
 bool socket_is_connected(const SocketClient *client);
 
 SocketTaskStatus socket_send(SocketClient *client, uint8_t *data, uint16_t length);
-SocketTaskStatus socket_receive(SocketClient *client);
 
 #endif // SOCKET_CLIENT_H
