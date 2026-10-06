@@ -36,8 +36,11 @@
 
 typedef enum {
   APP_TIMER,
+  APP_CONNECTING_TCP,
+  APP_WAIT_CONNECTING_TCP,
   APP_SENDING_BINARY,
-  APP_RECEIVING_BINARY,
+  APP_WAIT_SENDING_BINARY,
+  APP_WAIT_FOR_RECEIVE
 } AppState;
 
 /* USER CODE END PTD */
@@ -74,6 +77,50 @@ static void MX_USART3_UART_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+static Uart serial_modem_uart, lenovo_uart;
+static uint8_t debug[256];
+static uint16_t debug_length;
+
+static AppState app_state = APP_CONNECTING_TCP;
+static void on_network_status_changed(bool is_connected, void *context)
+{
+    if(is_connected) {
+        UART_WRITE_LITERAL(&lenovo_uart, "TCP connected\r\n");
+        app_state = APP_TIMER;
+    } else {
+        UART_WRITE_LITERAL(&lenovo_uart, "TCP disconnected. Trying to recover\r\n");
+        app_state = APP_CONNECTING_TCP;
+    }
+}
+
+static void on_packet_received(SocketStatus status, uint8_t *data, uint16_t length, void *context)
+{
+    if(!context) return;
+
+    if(status == SOCKET_STATUS_OK) {
+        debug_length = snprintf((char *)debug, sizeof(debug), "Received [%d bytes]: |%.*s|\n", length, length, data);
+    } else {
+        debug_length = snprintf((char *)debug, sizeof(debug), "Received status %d\n", status); 
+    }
+    app_state = APP_TIMER;
+    uart_write(&lenovo_uart, debug, debug_length);
+}
+
+static void on_binary_send(SocketStatus status, void *context)
+{
+    if(status == SOCKET_STATUS_OK) {
+        UART_WRITE_LITERAL(&lenovo_uart, "Binary send\r\n");
+        app_state = APP_WAIT_FOR_RECEIVE;
+        return;
+    } else if(status == SOCKET_STATUS_TIMEOUT) {
+        UART_WRITE_LITERAL(&lenovo_uart, "Binary send timeout. Retrying.\r\n");
+    } else if(status == SOCKET_STATUS_ERROR) {
+        UART_WRITE_LITERAL(&lenovo_uart, "Binary send error. Retrying\r\n");
+    } else if(status == SOCKET_STATUS_OVERFLOW) {
+        UART_WRITE_LITERAL(&lenovo_uart, "Binary send overflow. Retrying\r\n");
+    }
+    app_state = APP_TIMER;
+}
 
 /* USER CODE END 0 */
 
@@ -115,7 +162,6 @@ int main(void)
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
 
-  Uart serial_modem_uart, lenovo_uart;
 
   static uint8_t lenovo_tx_buffer[256*4*4];
   static uint8_t serial_modem_tx_buffer[1024];
@@ -150,89 +196,85 @@ int main(void)
   }
 
   Esp32 esp32;
-  if(!esp32_init(&esp32, &serial_modem_uart)) {
+  if(!esp32_init(&esp32, &serial_modem_uart, NULL, NULL, NULL)) {
     Error_Handler();
   }
 
-  UART_WRITE_LITERAL(&lenovo_uart, "ESP32 INITIALIZED\r\n");
-
-  if(!esp_disable_echo(&esp32)) {
+  EspInit init;
+  if(!espinit(&init, &esp32, WIFI_NAME, WIFI_PASSWORD)) {
       Error_Handler();
   }
-  UART_WRITE_LITERAL(&lenovo_uart, "ESP32 disabled echo\r\n");
 
-  if(!esp_connect_wifi(&esp32, WIFI_NAME, WIFI_PASSWORD)) {
-      Error_Handler();
+  while(init.state != ESP_INIT_ERROR && init.state != ESP_INIT_DONE) {
+      espinit_tick(&init);
   }
-  UART_WRITE_LITERAL(&lenovo_uart, "ESP32 connected to WIFI\r\n");
+
+  if(init.state == ESP_INIT_ERROR) {
+      UART_WRITE_LITERAL(&lenovo_uart, "ESP INIT ERROR\r\n");
+  } else {
+      UART_WRITE_LITERAL(&lenovo_uart, "ESP INIT DONE\r\n");
+  }
 
   SocketClient sc;
-  if(!socket_init(&sc, &esp32)) {
+  if(!socket_init(&sc, &esp32, on_network_status_changed, on_packet_received, &sc)) {
       Error_Handler();
   }
-  if(!connect_tcp(&sc, OTA_SERVER_IP, OTA_SERVER_PORT)) {
-      Error_Handler();
-  }
-  UART_WRITE_LITERAL(&lenovo_uart, "ESP32 connected to server!\r\n");
+  UART_WRITE_LITERAL(&lenovo_uart, "Initialized SocketClient\r\n");
 
   uint32_t prev_time = HAL_GetTick();
-  uint8_t debug[256];
 
-  AppState app_state = APP_TIMER;
   uint32_t last_send = prev_time;
+  uint32_t last_try_connect = prev_time;
 
-  uint8_t *received_data;
-  uint16_t received_len = 0;
   while (1)
   {
     uint32_t current_time = HAL_GetTick();
 
     switch(app_state) {
-        case APP_TIMER: {
+        case APP_CONNECTING_TCP:
+        {
+            if(current_time - last_try_connect >= 10000) {
+                UART_WRITE_LITERAL(&lenovo_uart, "Trying reconnect to TCP\r\n");
+                SocketTaskStatus s = socket_connect(&sc, OTA_SERVER_IP, OTA_SERVER_PORT);
+                if(s == SOCKET_TASK_REJECTED) {
+                    Error_Handler();
+                } else if(s == SOCKET_TASK_STARTED) {
+                    app_state = APP_WAIT_CONNECTING_TCP;
+                    last_try_connect = current_time;
+                }
+            }
+            break;
+        }
+
+        case APP_WAIT_CONNECTING_TCP:
+            break;
+            
+        case APP_TIMER: 
+        {
             if(current_time - last_send >= 200) {
-                volatile SocketTaskStatus s; 
-                s = socket_send(&sc, (uint8_t *)"Hello world!", 14);
+                SocketTaskStatus s = socket_send(&sc, (uint8_t *)"Hello world!", 14, on_binary_send);
                 if(s == SOCKET_TASK_STARTED) {
                     app_state = APP_SENDING_BINARY;
                     last_send = current_time;
-                    UART_WRITE_LITERAL(&lenovo_uart, "Send binary data\r\n");
                 } else if(s == SOCKET_TASK_REJECTED) {
                     Error_Handler();
                 }
             }
-        } break;
+            break;
+        }
 
-        case APP_SENDING_BINARY: {
-            SocketTaskStatus s = socket_receive(&sc);
-            if(s == SOCKET_TASK_STARTED) {
-                app_state = APP_RECEIVING_BINARY;
-                UART_WRITE_LITERAL(&lenovo_uart, "Receiving binary data\r\n");
-            } else if(s == SOCKET_TASK_REJECTED) {
-                Error_Handler();
-                break;
-            }
-        } break;
+        case APP_SENDING_BINARY: 
+            break;
 
-        case APP_RECEIVING_BINARY: {
-            SocketStatus status;
-            if(!socket_get_response(&sc, &received_data, &received_len, &status)) {
-                break;  
-            }
+        case APP_WAIT_FOR_RECEIVE:
+            break;
 
-            if(status == SOCKET_STATUS_OK) {
-                int print_len = snprintf((char *)debug, sizeof(debug), "Receved binary data:[%d][%.*s]\r\n", received_len, received_len, received_data);
-                uart_write(&lenovo_uart, debug, print_len);
-            } else {
-                UART_WRITE_LITERAL(&lenovo_uart, "Unknown receive status\r\n");
-            }
-            app_state = APP_TIMER;
-        } break;
-
-    default:
-      UART_WRITE_LITERAL(&lenovo_uart, "Unknown app state\r\n");
-      Error_Handler();
+        default:
+        {
+            UART_WRITE_LITERAL(&lenovo_uart, "Unknown app state\r\n");
+            Error_Handler();
+        }
     }
-
     socket_tick(&sc);
 
     /* USER CODE END WHILE */
