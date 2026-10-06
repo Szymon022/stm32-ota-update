@@ -13,8 +13,8 @@ static const uint8_t PROMPT[]   = "OK\r\n\r\n>";
 static const uint8_t WIFI_CONNECTED[]   = "WIFI CONNECTED\r\n";
 static const uint8_t WIFI_GOT_IP[]      = "WIFI GOT IP\r\n";
 static const uint8_t WIFI_DISCONNECT[]  = "WIFI DISCONNECT\r\n";
-static const uint8_t TCP_CONNECTED[]    = "0,CONNECT\r\n";
-static const uint8_t TCP_CLOSED[]       = "0,CLOSED\r\n";
+static const uint8_t TCP_CONNECTED[]    = "CONNECT\r\n";
+static const uint8_t TCP_CLOSED[]       = "CLOSED\r\n";
 
 #define BUSY_LEN    sizeof(BUSY_P) - 1 
 #define OK_LEN      sizeof(OK) - 1

@@ -5,6 +5,7 @@
 #include "packet_defs.h"
 #include "stm32f4xx_hal.h"
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #define AT_TCP_CONNECT(ip, port) "AT+CIPSTART=\"TCP\",\"%s\",%s\r\n", (ip), (port)
@@ -24,8 +25,17 @@ static void set_connection_state(SocketClient *client, SocketConnectionState new
 
     if(client->connection_state != new_state) {
         client->connection_state = new_state;
-        if(!client->connection_callback) return;
 
+        if(new_state == SOCKET_DISCONNECTED) {
+            bool is_sending = client->state != SOCKET_IDLE && client->state != SOCKET_PROCESSING_RECEIVED_PACKET;
+            if(is_sending && client->send_callback) {
+                client->send_callback(SOCKET_STATUS_ERROR, client->context);
+                client->send_callback = NULL;
+            }
+            client->state = SOCKET_IDLE;
+        }
+
+        if(!client->connection_callback) return;
         if(new_state == SOCKET_CONNECTED) {
             client->connection_callback(true, client->context);
         } else if(new_state == SOCKET_DISCONNECTED) {
