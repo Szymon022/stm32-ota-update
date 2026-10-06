@@ -11,7 +11,7 @@
 
 bool esp32_init(Esp32 *esp32, Uart *uart, Esp32IpdCallback ipd_callback, Esp32NetworkEventCallback network_callback, void *context) 
 {
-    if(!esp32 || !uart || !ipd_callback || !network_callback) return false;
+    if(!esp32 || !uart) return false;
 
     esp32->uart = uart;
     esp32->state = ESP32_IDLE;
@@ -43,7 +43,9 @@ static void consume_ipd_messages(Esp32 *esp32)
     uint8_t *ipd_start;
     uint16_t ipd_length;
     while(parse_ipd_message_with_length(esp32->response_buffer, esp32->response_length, &payload, &payload_length, &ipd_start, &ipd_length)) {
-        esp32->ipd_callback(payload, payload_length, esp32->context);
+        if(esp32->ipd_callback) {
+            esp32->ipd_callback(payload, payload_length, esp32->context);
+        }
 
         uint16_t ipd_start_offset = ipd_start - esp32->response_buffer;
         uint16_t bytes_after_ipd = esp32->response_length - ipd_start_offset - ipd_length;
@@ -60,7 +62,7 @@ static void consume_network_events(Esp32 *esp32)
     uint8_t *event_start;
     uint16_t event_length;
     while(parse_network_event(esp32->response_buffer, esp32->response_length, &event, &event_start, &event_length)) {
-        if(event != AT_WIFI_CONNECTED) {
+        if(event != AT_WIFI_CONNECTED && esp32->network_callback) {
             if(event == AT_WIFI_DISCONNECT) {
                 esp32->network_callback(ESP32_WIFI_DISCONNECTED, esp32->context);
             } else if(event == AT_WIFI_GOT_IP) {
