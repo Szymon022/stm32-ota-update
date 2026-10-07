@@ -45,7 +45,7 @@ static bool find(uint8_t *heystack, uint16_t heystack_length, const uint8_t *nee
     return false;
 }
 
-bool parse_ipd_message_with_length(uint8_t *data, uint16_t length, uint8_t **out_bytes, uint16_t *out_data_length, uint8_t **ipd_start, uint16_t *out_msg_length)
+bool parse_ipd_message(uint8_t *data, uint16_t length, uint8_t **out_bytes, uint16_t *out_data_length, uint8_t **ipd_start, uint16_t *out_msg_length)
 {
     // +IPD,length:data
     // minimal valid message: +IPD,1:x - length>=8
