@@ -40,14 +40,14 @@ static uint16_t mock_uart_read(Uart *uart, uint8_t *dest, uint16_t length)
 
 static void cpy_at_response(Esp32Status status, uint8_t *data, uint16_t length, void *context)
 {
-    if(length <= sizeof(at_response)) {
+    if(length <= sizeof(at_response) && data != NULL) {
         memcpy(at_response, data, length);
     }
 }
 
 static void cpy_ipd_response(uint8_t *data, uint16_t length, void *context)
 {
-    if(length <= sizeof(ipd_data)) {
+    if(length <= sizeof(ipd_data) && data != NULL) {
         memcpy(ipd_data, data, length);
     }
 }
@@ -403,6 +403,293 @@ void GIVEN_uart_has_multiple_events_WHEN_esp32_tick_called_THEN_all_events_consu
     TEST_ASSERT_EQUAL_PTR(&uart, spy_network_callback_fake.arg1_val);
 }
 
+void GIVEN_ESP32_IDLE_state_WHEN_esp32_tick_called_THEN_nothing_happens(void)
+{
+    esp.state = ESP32_IDLE;
+
+    HAL_GetTick_fake.return_val = 1000;
+
+    esp32_tick(&esp);
+
+    TEST_ASSERT_EQUAL(ESP32_IDLE, esp.state);
+    TEST_ASSERT_EQUAL(0, uart_write_fake.call_count);
+    TEST_ASSERT_EQUAL(0, spy_at_callback_fake.call_count);
+    TEST_ASSERT_EQUAL(0, spy_ipd_callback_fake.call_count);
+    TEST_ASSERT_EQUAL(0, spy_network_callback_fake.call_count);
+}
+
+void GIVEN_ESP32_SENDING_state_WHEN_esp32_tick_called_AND_whole_msg_written_THEN_transitions_to_ESP32_RECEIVING_AND_last_activity_updated(void)
+{
+    uint8_t cmd[] = "AT\r\n";
+    uint16_t cmd_len = sizeof(cmd) - 1;
+
+    memcpy(esp.send_buffer, cmd, cmd_len);
+    esp.send_length = cmd_len;
+    esp.total_send = 0;
+    esp.state = ESP32_SENDING;
+    esp.last_uart_activity_ms = 1000;
+    esp.timeout_ms = 5000;
+    esp.at_callback = spy_at_callback;
+
+    HAL_GetTick_fake.return_val = 2500;
+    uart_write_fake.return_val = cmd_len;
+
+    esp32_tick(&esp);
+
+    TEST_ASSERT_EQUAL(ESP32_RECEIVING, esp.state);
+    TEST_ASSERT_EQUAL(cmd_len, esp.total_send);
+    TEST_ASSERT_EQUAL(2500, esp.last_uart_activity_ms);
+    TEST_ASSERT_EQUAL(1, uart_write_fake.call_count);
+
+    const uint8_t *uart_data = uart_write_fake.arg1_val;
+    uint16_t uart_data_write = uart_write_fake.arg2_val;
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(cmd, uart_data, 4);
+    TEST_ASSERT_EQUAL(4, uart_data_write);
+
+    TEST_ASSERT_EQUAL(0, spy_at_callback_fake.call_count);
+}
+
+void GIVEN_ESP32_SENDING_state_WHEN_esp32_tick_called_AND_no_bytes_written_AND_timeout_reached_THEN_at_callback_triggered_with_timeout(void)
+{
+    uint8_t cmd[] = "AT\r\n";
+    uint16_t cmd_len = sizeof(cmd);
+
+    memcpy(esp.send_buffer, cmd, cmd_len);
+    esp.send_length = cmd_len;
+    esp.total_send = 0;
+    esp.state = ESP32_SENDING;
+    esp.last_uart_activity_ms = 1000;
+    esp.timeout_ms = 5000;
+    esp.context = (void *)0xABCD;
+    esp.at_callback = spy_at_callback;
+
+    HAL_GetTick_fake.return_val = 6001; // 6001 - 1000 > 5000 (timeout hit)
+    uart_write_fake.return_val = 0;     // write failed / UART buffer full
+
+    esp32_tick(&esp);
+
+    TEST_ASSERT_EQUAL(ESP32_IDLE, esp.state);
+    TEST_ASSERT_EQUAL(0, esp.response_length);
+
+    TEST_ASSERT_EQUAL(1, spy_at_callback_fake.call_count);
+    TEST_ASSERT_EQUAL(ESP32_TIMEOUT, spy_at_callback_fake.arg0_val);
+    TEST_ASSERT_NULL(spy_at_callback_fake.arg1_val);
+    TEST_ASSERT_EQUAL(0, spy_at_callback_fake.arg2_val);
+    TEST_ASSERT_EQUAL_PTR((void *)0xABCD, spy_at_callback_fake.arg3_val);
+}
+
+void GIVEN_ESP32_SENDING_state_WHEN_esp32_tick_called_AND_no_bytes_written_AND_timeout_not_reached_THEN_at_callback_not_triggered(void)
+{
+    uint8_t cmd[] = "AT\r\n";
+    uint16_t cmd_len = sizeof(cmd) - 1;
+
+    memcpy(esp.send_buffer, cmd, cmd_len);
+    esp.send_length = cmd_len;
+    esp.total_send = 0;
+    esp.state = ESP32_SENDING;
+    esp.last_uart_activity_ms = 1000;
+    esp.timeout_ms = 5000;
+    esp.at_callback = spy_at_callback;
+
+    HAL_GetTick_fake.return_val = 4000; // 4000 - 1000 <= 5000 (still within timeout)
+    uart_write_fake.return_val = 0;     // write failed / UART buffer full
+
+    esp32_tick(&esp);
+
+    TEST_ASSERT_EQUAL(ESP32_SENDING, esp.state);
+    TEST_ASSERT_EQUAL(0, esp.total_send);
+    TEST_ASSERT_EQUAL(1000, esp.last_uart_activity_ms); // Timestamp not updated when 0 written
+    TEST_ASSERT_EQUAL(0, spy_at_callback_fake.call_count);
+}
+
+void GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_at_response_parsed_THEN_transitions_to_ESP32_IDLE_AND_response_consumed(void)
+{
+    // Write "OK\r\n" into RX ring buffer so uart_read reads it during tick
+    uint8_t at_ok[] = "OK\r\n";
+    for(uint16_t i = 0; i < sizeof(at_ok) - 1; i++) {
+        circ_buffer_write(&uart.rx_buffer, at_ok[i]);
+    }
+
+    esp.state = ESP32_RECEIVING;
+    esp.last_uart_activity_ms = 1000;
+    esp.timeout_ms = 5000;
+    esp.context = (void *)0x1234;
+    esp.response_length = 0;
+    esp.at_callback = spy_at_callback;
+
+    HAL_GetTick_fake.return_val = 2000;
+
+    esp32_tick(&esp);
+
+    TEST_ASSERT_EQUAL(ESP32_IDLE, esp.state);
+    TEST_ASSERT_EQUAL(0, esp.response_length);
+    TEST_ASSERT_EQUAL(2000, esp.last_uart_activity_ms);
+
+    //spy_at_callback parameters
+    TEST_ASSERT_EQUAL(1, spy_at_callback_fake.call_count);
+    TEST_ASSERT_EQUAL(ESP32_OK, spy_at_callback_fake.arg0_val);
+    TEST_ASSERT_NOT_NULL(spy_at_callback_fake.arg1_val);
+    TEST_ASSERT_EQUAL(4, spy_at_callback_fake.arg2_val);
+    TEST_ASSERT_EQUAL_PTR((void *)0x1234, spy_at_callback_fake.arg3_val);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(at_ok, at_response, 4);
+
+    //uart_read parameters
+    TEST_ASSERT_EQUAL_PTR(esp.response_buffer, uart_read_fake.arg1_val);
+    TEST_ASSERT_EQUAL(ESP32_MAX_BUFFER_SIZE - 1, uart_read_fake.arg2_val);
+}
+
+void GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_at_response_not_parsed_THEN_state_stays_the_same(void)
+{
+    //partial response
+    uint8_t partial[] = "O";
+    circ_buffer_write(&uart.rx_buffer, partial[0]);
+
+    esp.state = ESP32_RECEIVING;
+    esp.last_uart_activity_ms = 1000;
+    esp.timeout_ms = 5000;
+    esp.response_length = 0;
+    esp.at_callback = spy_at_callback;
+
+    HAL_GetTick_fake.return_val = 2000;
+
+    esp32_tick(&esp);
+
+    TEST_ASSERT_EQUAL(ESP32_RECEIVING, esp.state);
+    TEST_ASSERT_EQUAL(1, esp.response_length);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY("O", esp.response_buffer, 1);
+    TEST_ASSERT_EQUAL(2000, esp.last_uart_activity_ms);
+    TEST_ASSERT_EQUAL(0, spy_at_callback_fake.call_count);
+}
+
+void GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_response_buffer_overflow_THEN_response_buffer_resets_AND_at_callback_fired(void)
+{
+    //prefill buffer to max
+    memset(esp.response_buffer, 'A', ESP32_MAX_BUFFER_SIZE - 1);
+    esp.response_length = ESP32_MAX_BUFFER_SIZE - 1;
+
+    //single byte unread that will cause overflow
+    circ_buffer_write(&uart.rx_buffer, 'B');
+
+    esp.state = ESP32_RECEIVING;
+    esp.last_uart_activity_ms = 1000;
+    esp.timeout_ms = 5000;
+    esp.context = (void *)0x5678;
+    esp.at_callback = spy_at_callback;
+
+    HAL_GetTick_fake.return_val = 2000;
+
+    esp32_tick(&esp);
+
+    TEST_ASSERT_EQUAL(ESP32_IDLE, esp.state);
+    TEST_ASSERT_EQUAL(0, esp.response_length);
+    TEST_ASSERT_EQUAL(1, uart_flush_fake.call_count);
+    TEST_ASSERT_EQUAL_PTR(&uart, uart_flush_fake.arg0_val);
+
+    //at_callback checks
+    TEST_ASSERT_EQUAL(1, spy_at_callback_fake.call_count);
+    TEST_ASSERT_EQUAL(ESP32_OVERFLOW, spy_at_callback_fake.arg0_val);
+    TEST_ASSERT_NULL(spy_at_callback_fake.arg1_val);
+    TEST_ASSERT_EQUAL(0, spy_at_callback_fake.arg2_val);
+    TEST_ASSERT_EQUAL_PTR((void *)0x5678, spy_at_callback_fake.arg3_val);
+}
+
+void GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_bytes_not_read_AND_timeout_not_reached_THEN_state_stays_the_same(void)
+{
+    // no bytes available in uart
+    esp.state = ESP32_RECEIVING;
+    esp.last_uart_activity_ms = 1000;
+    esp.timeout_ms = 5000;
+    esp.response_length = 3;
+    esp.at_callback = spy_at_callback;
+    memcpy(esp.response_buffer, "XYZ", 3);
+
+    HAL_GetTick_fake.return_val = 4000; // 4000 - 1000 <= 5000
+
+    esp32_tick(&esp);
+
+    TEST_ASSERT_EQUAL(ESP32_RECEIVING, esp.state);
+    TEST_ASSERT_EQUAL(3, esp.response_length);
+    TEST_ASSERT_EQUAL(1000, esp.last_uart_activity_ms);
+    TEST_ASSERT_EQUAL(0, spy_at_callback_fake.call_count);
+}
+
+void GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_bytes_not_read_AND_timeout_reached_THEN_response_buffer_resest_AND_at_callback_fired(void)
+{
+    // no bytes available in uart
+    esp.state = ESP32_RECEIVING;
+    esp.last_uart_activity_ms = 1000;
+    esp.timeout_ms = 5000;
+    esp.context = (void *)0xDEAD;
+    esp.response_length = 5;
+    esp.at_callback = spy_at_callback;
+    memcpy(esp.response_buffer, "HELLO", 5);
+
+    HAL_GetTick_fake.return_val = 6001; // 6001 - 1000 > 5000
+
+    esp32_tick(&esp);
+
+    TEST_ASSERT_EQUAL(ESP32_IDLE, esp.state);
+    TEST_ASSERT_EQUAL(0, esp.response_length);
+
+    // at_callback checks
+    TEST_ASSERT_EQUAL(1, spy_at_callback_fake.call_count);
+    TEST_ASSERT_EQUAL(ESP32_TIMEOUT, spy_at_callback_fake.arg0_val);
+    TEST_ASSERT_NULL(spy_at_callback_fake.arg1_val);
+    TEST_ASSERT_EQUAL(0, spy_at_callback_fake.arg2_val);
+    TEST_ASSERT_EQUAL_PTR((void *)0xDEAD, spy_at_callback_fake.arg3_val);
+}
+
+void GIVEN_ESP32_RECEIVING_state_WHEN_buffer_reaches_max_AND_response_valid_THEN_response_parsed_successfully(void)
+{
+    // Fill buffer such that appending "OK\r\n" hits exactly ESP32_MAX_BUFFER_SIZE - 1
+    uint16_t prefix_len = 251;
+    memset(esp.response_buffer, 'X', prefix_len);
+    esp.response_length = prefix_len;
+
+    uint8_t ok_bytes[] = "OK\r\n";
+    for(uint16_t i = 0; i < 4; i++) {
+        circ_buffer_write(&uart.rx_buffer, ok_bytes[i]);
+    }
+
+    esp.state = ESP32_RECEIVING;
+    esp.last_uart_activity_ms = 1000;
+    esp.timeout_ms = 5000;
+    esp.at_callback = spy_at_callback;
+    esp.context = (void *)0x1234;
+
+    HAL_GetTick_fake.return_val = 2000;
+
+    esp32_tick(&esp);
+
+    TEST_ASSERT_EQUAL(ESP32_IDLE, esp.state);
+    TEST_ASSERT_EQUAL(1, spy_at_callback_fake.call_count);
+    TEST_ASSERT_EQUAL(ESP32_OK, spy_at_callback_fake.arg0_val);
+}
+
+void GIVEN_ESP32_RECEIVING_state_WHEN_buffer_reaches_max_AND_response_unparseable_THEN_overflow_fired(void)
+{
+    memset(esp.response_buffer, 'A', 254);
+    esp.response_length = 254;
+
+    circ_buffer_write(&uart.rx_buffer, 'B');
+
+    esp.state = ESP32_RECEIVING;
+    esp.last_uart_activity_ms = 1000;
+    esp.timeout_ms = 5000;
+    esp.at_callback = spy_at_callback;
+    esp.context = (void *)0x5678;
+
+    HAL_GetTick_fake.return_val = 2000;
+
+    esp32_tick(&esp);
+
+    TEST_ASSERT_EQUAL(ESP32_IDLE, esp.state);
+    TEST_ASSERT_EQUAL(0, esp.response_length);
+    TEST_ASSERT_EQUAL(1, uart_flush_fake.call_count);
+    TEST_ASSERT_EQUAL(1, spy_at_callback_fake.call_count);
+    TEST_ASSERT_EQUAL(ESP32_OVERFLOW, spy_at_callback_fake.arg0_val);
+}
+
 int main() {
     UNITY_BEGIN();
 
@@ -432,6 +719,23 @@ int main() {
     RUN_TEST(GIVEN_uart_has_ipd_msg_bytes_WHEN_esp32_tick_called_THEN_ipd_consumed_AND_callback_invoked);
     RUN_TEST(GIVEN_uart_has_network_msg_bytes_WHEN_esp32_tick_called_THEN_network_event_consumed_AND_callback_fired);
     RUN_TEST(GIVEN_uart_has_multiple_events_WHEN_esp32_tick_called_THEN_all_events_consumed_AND_callback_fired);
+
+    printf("Handling ESP32_IDLE state\n");
+    RUN_TEST(GIVEN_ESP32_IDLE_state_WHEN_esp32_tick_called_THEN_nothing_happens);
+
+    printf("Handling ESP32_SENDING state\n");
+    RUN_TEST(GIVEN_ESP32_SENDING_state_WHEN_esp32_tick_called_AND_whole_msg_written_THEN_transitions_to_ESP32_RECEIVING_AND_last_activity_updated);
+    RUN_TEST(GIVEN_ESP32_SENDING_state_WHEN_esp32_tick_called_AND_no_bytes_written_AND_timeout_reached_THEN_at_callback_triggered_with_timeout);
+    RUN_TEST(GIVEN_ESP32_SENDING_state_WHEN_esp32_tick_called_AND_no_bytes_written_AND_timeout_not_reached_THEN_at_callback_not_triggered);
+
+    printf("Handling ESP32_RECEIVINGstate\n");
+    RUN_TEST(GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_at_response_parsed_THEN_transitions_to_ESP32_IDLE_AND_response_consumed);
+    RUN_TEST(GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_at_response_not_parsed_THEN_state_stays_the_same);
+    RUN_TEST(GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_response_buffer_overflow_THEN_response_buffer_resets_AND_at_callback_fired);
+    RUN_TEST(GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_bytes_not_read_AND_timeout_not_reached_THEN_state_stays_the_same);
+    RUN_TEST(GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_bytes_not_read_AND_timeout_reached_THEN_response_buffer_resest_AND_at_callback_fired);
+    RUN_TEST(GIVEN_ESP32_RECEIVING_state_WHEN_buffer_reaches_max_AND_response_valid_THEN_response_parsed_successfully);
+    RUN_TEST(GIVEN_ESP32_RECEIVING_state_WHEN_buffer_reaches_max_AND_response_unparseable_THEN_overflow_fired);
     printf("\n");
 
     return UNITY_END();

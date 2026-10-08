@@ -131,26 +131,29 @@ void esp32_tick(Esp32 *esp32) {
 
         case ESP32_RECEIVING:
         {
-            if(read_in_tick == 0) {
-                if(current_time - esp32->last_uart_activity_ms > esp32->timeout_ms) {
-                    esp32->at_callback(ESP32_TIMEOUT, NULL, 0, esp32->context);
-                    esp32->response_length = 0;
-                    esp32->state = ESP32_IDLE;
-                }
-                break;
-            }
-
             AtStatus status;
             uint16_t consumed_length;
             if(parse_at_status(esp32->response_buffer, esp32->response_length, &status, &consumed_length) && status != AT_BUSY) {
                 esp32->at_callback(status == AT_OK ? ESP32_OK : ESP32_ERROR, esp32->response_buffer, consumed_length, esp32->context);
                 consume_response(esp32, consumed_length);
                 esp32->state = ESP32_IDLE;
-            } else if(esp32->response_length == ESP32_MAX_BUFFER_SIZE) {
+                break;
+            }
+
+            if(esp32->response_length == ESP32_MAX_BUFFER_SIZE - 1) {
                 esp32->at_callback(ESP32_OVERFLOW, NULL, 0, esp32->context);
                 esp32->response_length = 0;
                 uart_flush(esp32->uart);
                 esp32->state = ESP32_IDLE;
+                break;
+            }
+
+            if(read_in_tick == 0) {
+                if(current_time - esp32->last_uart_activity_ms > esp32->timeout_ms) {
+                    esp32->at_callback(ESP32_TIMEOUT, NULL, 0, esp32->context);
+                    esp32->response_length = 0;
+                    esp32->state = ESP32_IDLE;
+                }
             }
 
             break;
