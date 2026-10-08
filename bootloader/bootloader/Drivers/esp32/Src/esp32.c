@@ -42,7 +42,7 @@ static void consume_ipd_messages(Esp32 *esp32)
     uint16_t payload_length;
     uint8_t *ipd_start;
     uint16_t ipd_length;
-    while(parse_ipd_message_with_length(esp32->response_buffer, esp32->response_length, &payload, &payload_length, &ipd_start, &ipd_length)) {
+    while(parse_ipd_message(esp32->response_buffer, esp32->response_length, &payload, &payload_length, &ipd_start, &ipd_length)) {
         if(esp32->ipd_callback) {
             esp32->ipd_callback(payload, payload_length, esp32->context);
         }
