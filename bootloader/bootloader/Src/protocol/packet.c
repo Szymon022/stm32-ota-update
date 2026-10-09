@@ -82,10 +82,10 @@ bool packet_from_bytes(uint8_t *bytes, const uint16_t length, Packet *packet)
     if(!bytes || !packet || length < 8) return false;
 
     uint16_t sync_bytes;
-    uint16_t read_idx;
-    if(!has_sync_bytes(bytes, length, &read_idx, &sync_bytes)) {
-        return false;
-    }
+    uint16_t read_idx = 0;
+
+    sync_bytes = (uint16_t)(bytes[0] | (bytes[1] << 8));
+    if(sync_bytes != PACKET_SYNC_BYTES) return false; 
     read_idx += sizeof(packet->sync_bytes);
 
     uint8_t type = bytes[read_idx++];
@@ -112,8 +112,6 @@ bool packet_from_bytes(uint8_t *bytes, const uint16_t length, Packet *packet)
 
     return true;
 }
-
-
 
 bool packet_to_bytes(const Packet *packet, uint8_t *bytes, uint16_t max_length, uint16_t *length)
 {

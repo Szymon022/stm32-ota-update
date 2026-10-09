@@ -3,6 +3,7 @@
 #include "packet.h"
 #include "fff.h"
 #include "crc.h"
+#include <stdio.h>
 
 DEFINE_FFF_GLOBALS
 
@@ -104,13 +105,13 @@ void GIVEN_NULL_bytes_WHEN_packet_from_bytes_called_THEN_false_returned() {
 }
 
 void GIVEN_NULL_packet_from_bytes_called_THEN_false_returned() {
-    uint8_t *bytes = "abcdefg";
+    uint8_t bytes[] = "abcdefg";
 
     TEST_ASSERT_FALSE(packet_from_bytes(bytes, 7, NULL));
 }
 
 void GIVEN_length_less_than_5_WHEN_packet_from_bytes_called_THEN_false_returned() {
-    uint8_t *bytes = "cafe";
+    uint8_t bytes[] = "cafe";
     TEST_ASSERT_FALSE(packet_from_bytes(bytes, 4, NULL));
 }
 
@@ -174,7 +175,7 @@ void GIVEN_valid_packet_bytes_WHEN_packet_from_bytes_called_THEN_correct_packet_
     TEST_ASSERT_EQUAL_UINT16(0x1234, packet.crc);
 }
 
-void GIVEN_valid_packet_bytes_AND_bytes_padded_with_garbage_WHEN_packet_from_bytes_called_THEN_correct_packet_is_created() {
+void GIVEN_valid_packet_bytes_AND_bytes_padded_with_garbage_WHEN_packet_from_bytes_called_THEN_packet_is_not_parsed() {
     uint16_t data_length = 4;
     uint8_t data[] = { 0xca, 0xfe, 0xba, 0xbe };
     uint8_t bytes[] = {
@@ -210,15 +211,7 @@ void GIVEN_valid_packet_bytes_AND_bytes_padded_with_garbage_WHEN_packet_from_byt
 
     Packet packet;
 
-    TEST_ASSERT_TRUE(packet_from_bytes(bytes, sizeof(bytes), &packet));
-
-    TEST_ASSERT_EQUAL_UINT16(PACKET_SYNC_BYTES, packet.sync_bytes);
-    TEST_ASSERT_EQUAL_UINT8(DATA, packet.type);
-    TEST_ASSERT_EQUAL_UINT8(69, packet.sequence_number);
-    TEST_ASSERT_EQUAL_UINT16(4, packet.length);
-
-    TEST_ASSERT_EQUAL_UINT8_ARRAY(data, packet.data, 4);
-    TEST_ASSERT_EQUAL_UINT16(0x1234, packet.crc);
+    TEST_ASSERT_FALSE(packet_from_bytes(bytes, sizeof(bytes), &packet));
 }
 
 void GIVEN_packet_bytes_without_data_WHEN_packet_from_bytes_called_THEN_correct_packed_is_created() {
@@ -253,53 +246,11 @@ void GIVEN_packet_bytes_without_data_WHEN_packet_from_bytes_called_THEN_correct_
     TEST_ASSERT_EQUAL_UINT16(0x1234, packet.crc);
 }
 
-void GIVEN_packet_bytes_without_data_AND_bytes_padded_with_garbage_WHEN_packet_from_bytes_called_THEN_correct_packed_is_created() {
-    uint16_t data_length = 0;
-    uint8_t bytes[] = {
-        // garbage bytes
-        0xca,
-        0xfe,
-        0x1f,
-        0x69,
-        // sync bytes
-        PACKET_SYNC_BYTES & 0xff,
-        (PACKET_SYNC_BYTES >> 8) & 0xff,
-        // type
-        ACK,
-        // sequence number
-        69,
-        // data length (little endian)
-        data_length & 0xff,
-        (data_length >> 8) & 0xff,
-        // no data
-        // crc: 2 bytes
-        0x34,
-        0x12,
-        // garbage bytes
-        0xca,
-        0xfe,
-        0x1f,
-        0x69,
-    };
-
-    Packet packet;
-
-    TEST_ASSERT_TRUE(packet_from_bytes(bytes, sizeof(bytes), &packet));
-
-    TEST_ASSERT_EQUAL_UINT16(PACKET_SYNC_BYTES, packet.sync_bytes);
-    TEST_ASSERT_EQUAL_UINT8(ACK, packet.type);
-    TEST_ASSERT_EQUAL_UINT8(69, packet.sequence_number);
-    TEST_ASSERT_EQUAL_UINT16(0, packet.length);
-
-    TEST_ASSERT_EQUAL_PTR(NULL, packet.data);
-    TEST_ASSERT_EQUAL_UINT16(0x1234, packet.crc);
-}
-
 void GIVEN_NULL_packet_WHEN_packet_to_bytes_called_THEN_false_returned() {
     uint8_t bytes[64];
     uint16_t actual_length = 0;
 
-    TEST_ASSERT_FALSE(packet_to_bytes(NULL, &bytes, 64, &actual_length));
+    TEST_ASSERT_FALSE(packet_to_bytes(NULL, bytes, 64, &actual_length));
 }
 
 void GIVEN_NULL_bytes_WHEN_packet_to_bytes_called_THEN_false_returned() {
@@ -461,37 +412,50 @@ void GIVEN_packet_WHEN_packet_verify_crc_called_THEN_true_returned() {
 int main() {
     UNITY_BEGIN();
 
+    printf("[packet_create_status()]-----------------------------------------\n");
     RUN_TEST(GIVEN_NULL_packet_WHEN_packet_create_status_called_THEN_false_returned);
     RUN_TEST(WHEN_packet_create_status_called_THEN_packet_with_empty_data_field_created);
     RUN_TEST(WHEN_packet_create_status_called_THEN_crc_calculated_for_all_fields_except_crc_field_itsels);
+    printf("\n");
 
+    printf("[packet_create_data()]-----------------------------------------------\n");
     RUN_TEST(GIVEN_invalid_inputs_WHEN_packet_create_data_called_THEN_false_returned);
     RUN_TEST(WHEN_packet_create_data_called_THEN_packet_with_data_field_filled_created);
     RUN_TEST(WHEN_packet_create_data_called_THEN_crc_calculated_from_all_fields_except_crc_field_itself);
+    printf("\n");
 
+    printf("[packet_from_bytes()]-------------------------------------------------\n");
     RUN_TEST(GIVEN_NULL_bytes_WHEN_packet_from_bytes_called_THEN_false_returned);
     RUN_TEST(GIVEN_NULL_packet_from_bytes_called_THEN_false_returned);
     RUN_TEST(GIVEN_length_less_than_5_WHEN_packet_from_bytes_called_THEN_false_returned);
     RUN_TEST(GIVEN_length_different_than_actual_data_length_WHEN_packet_from_bytes_called_THEN_false_returned);
     RUN_TEST(GIVEN_valid_packet_bytes_WHEN_packet_from_bytes_called_THEN_correct_packet_is_created);
-    RUN_TEST(GIVEN_valid_packet_bytes_AND_bytes_padded_with_garbage_WHEN_packet_from_bytes_called_THEN_correct_packet_is_created);
+    RUN_TEST(GIVEN_valid_packet_bytes_AND_bytes_padded_with_garbage_WHEN_packet_from_bytes_called_THEN_packet_is_not_parsed);
     RUN_TEST(GIVEN_packet_bytes_without_data_WHEN_packet_from_bytes_called_THEN_correct_packed_is_created);
-    RUN_TEST(GIVEN_packet_bytes_without_data_AND_bytes_padded_with_garbage_WHEN_packet_from_bytes_called_THEN_correct_packed_is_created);
+    printf("\n");
 
+    printf("[packet_to_bytes()]---------------------------------------------------\n");
     RUN_TEST(GIVEN_NULL_bytes_WHEN_packet_to_bytes_called_THEN_false_returned);
     RUN_TEST(GIVEN_NULL_length_WHEN_packet_to_bytes_called_THEN_false_returned);
     RUN_TEST(GIVEN_NULL_length_WHEN_packet_to_bytes_called_THEN_false_returned);
     RUN_TEST(GIVEN_max_length_less_than_packet_size_WHEN_packet_to_bytes_called_THEN_false_returned);
     RUN_TEST(GIVEN_max_length_greater_or_equal_packet_size_WHEN_packet_to_bytes_called_THEN_true_returned);
+    printf("\n");
 
+    printf("[packet_get_size()]---------------------------------------------------\n");
     RUN_TEST(GIVEN_NULL_packet_WHEN_packet_get_size_called_THEN_0_returned);
     RUN_TEST(GIVEN_packet_WHEN_packet_get_size_called_THEN_actual_byte_size_returned);
+    printf("\n");
 
+    printf("[packet_get_type()]--------------------------------------------------\n");
     RUN_TEST(GIVEN_NULL_packet_WHEN_packet_get_type_called_THEN_false_returned);
     RUN_TEST(GIVEN_packet_WHEN_packet_get_type_called_THEN_true_returned);
     RUN_TEST(GIVEN_packet_WHEN_packet_get_type_called_THEN_valid_type_returned);
+    printf("\n");
 
+    printf("[packet_verify_crc()]----------------------------------------\n");
     RUN_TEST(GIVEN_packet_WHEN_packet_verify_crc_called_THEN_true_returned);
+    printf("\n");
 
     return UNITY_END();
 }

@@ -90,19 +90,19 @@ $(SOCKET_CLIENT_BIN): $(SOCKET_CLIENT_TEST_SOURCES) $(INCLUDES)
 	$(CC) $(INCLUDE_FLAGS) $(TEST_SOURCES) $(SOCKET_CLIENT_TEST_SOURCES) -o $@
 
 TEST_TARGETS = $(ESP32_PARSERS_BIN) \
-				$(ESP32_BIN) \
-				$(PACKET_BIN) \
-				$(CRC_BIN)
-				# $(ESP32_INIT_BIN)
-				# $(SOCKET_CLIENT_BIN)
+			   $(PACKET_BIN) \
+			   $(CRC_BIN) \
+			   $(ESP32_BIN) \
+			   $(ESP32_INIT_BIN) \
+			   $(SOCKET_CLIENT_BIN)
 
 unit_tests: $(TEST_TARGETS)
 	@./$(ESP32_PARSERS_BIN)
-	@./$(ESP32_BIN)
-	@./$(CRC_BIN)
 	@./$(PACKET_BIN)
-	# @./$(ESP32_INIT_BIN)
-	# @./$(SOCKET_CLIENT_BIN)
+	@./$(CRC_BIN)
+	@./$(ESP32_BIN)
+	@./$(ESP32_INIT_BIN)
+	@./$(SOCKET_CLIENT_BIN)
 
 clean:
 	rm -rf $(OUTPUT_DIR)

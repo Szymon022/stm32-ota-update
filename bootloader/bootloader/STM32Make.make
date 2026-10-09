@@ -104,7 +104,8 @@ Src/stm32f4xx_hal_msp.c \
 Src/stm32f4xx_it.c \
 Src/syscalls.c \
 Src/sysmem.c \
-Src/system_stm32f4xx.c
+Src/system_stm32f4xx.c \
+Src/protocol/framer.c
 
 
 CXX_SOURCES = \
