@@ -690,6 +690,269 @@ void GIVEN_ESP32_RECEIVING_state_WHEN_buffer_reaches_max_AND_response_unparseabl
     TEST_ASSERT_EQUAL(ESP32_OVERFLOW, spy_at_callback_fake.arg0_val);
 }
 
+void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_prompt_received_THEN_transitions_to_ESP32_SENDING_BIN_AND_response_consumed(void)
+{
+    uint8_t prompt_data[] = "OK\r\n\r\n>";
+    for(uint16_t i = 0; i < sizeof(prompt_data) - 1; i++) {
+        circ_buffer_write(&uart.rx_buffer, prompt_data[i]);
+    }
+
+    esp.state = ESP32_WAITING_FOR_PROMPT;
+    esp.last_uart_activity_ms = 1000;
+    esp.timeout_ms = 5000;
+    esp.at_callback = spy_at_callback;
+    esp.context = (void *)0x1234;
+    esp.response_length = 0;
+
+    HAL_GetTick_fake.return_val = 2000;
+
+    esp32_tick(&esp);
+
+    TEST_ASSERT_EQUAL(ESP32_SENDING_BIN, esp.state);
+    TEST_ASSERT_EQUAL(0, esp.response_length);
+    TEST_ASSERT_EQUAL(2000, esp.last_uart_activity_ms);
+    TEST_ASSERT_EQUAL(0, spy_at_callback_fake.call_count);
+
+    TEST_ASSERT_EQUAL_PTR(esp.response_buffer, uart_read_fake.arg1_val);
+    TEST_ASSERT_EQUAL(ESP32_MAX_BUFFER_SIZE - 1, uart_read_fake.arg2_val);
+}
+
+void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_error_received_THEN_transitions_to_ESP32_IDLE_AND_at_callback_fired_with_error(void)
+{
+    uint8_t err_data[] = "ERROR\r\n";
+    for(uint16_t i = 0; i < sizeof(err_data) - 1; i++) {
+        circ_buffer_write(&uart.rx_buffer, err_data[i]);
+    }
+
+    esp.state = ESP32_WAITING_FOR_PROMPT;
+    esp.last_uart_activity_ms = 1000;
+    esp.timeout_ms = 5000;
+    esp.at_callback = spy_at_callback;
+    esp.context = (void *)0x1234;
+    esp.response_length = 0;
+
+    HAL_GetTick_fake.return_val = 2000;
+
+    esp32_tick(&esp);
+
+    TEST_ASSERT_EQUAL(ESP32_IDLE, esp.state);
+    TEST_ASSERT_EQUAL(0, esp.response_length);
+    TEST_ASSERT_EQUAL(2000, esp.last_uart_activity_ms);
+
+    TEST_ASSERT_EQUAL(1, spy_at_callback_fake.call_count);
+    TEST_ASSERT_EQUAL(ESP32_ERROR, spy_at_callback_fake.arg0_val);
+    TEST_ASSERT_NULL(spy_at_callback_fake.arg1_val);
+    TEST_ASSERT_EQUAL(0, spy_at_callback_fake.arg2_val);
+    TEST_ASSERT_EQUAL_PTR((void *)0x1234, spy_at_callback_fake.arg3_val);
+
+    TEST_ASSERT_EQUAL_PTR(esp.response_buffer, uart_read_fake.arg1_val);
+    TEST_ASSERT_EQUAL(ESP32_MAX_BUFFER_SIZE - 1, uart_read_fake.arg2_val);
+}
+
+void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_prompt_not_parsed_THEN_state_stays_the_same(void)
+{
+    // Partial prompt sequence
+    uint8_t partial[] = "OK\r\n";
+    for(uint16_t i = 0; i < sizeof(partial) - 1; i++) {
+        circ_buffer_write(&uart.rx_buffer, partial[i]);
+    }
+
+    esp.state = ESP32_WAITING_FOR_PROMPT;
+    esp.last_uart_activity_ms = 1000;
+    esp.timeout_ms = 5000;
+    esp.at_callback = spy_at_callback;
+    esp.response_length = 0;
+
+    HAL_GetTick_fake.return_val = 2000;
+
+    esp32_tick(&esp);
+
+    TEST_ASSERT_EQUAL(ESP32_WAITING_FOR_PROMPT, esp.state);
+    TEST_ASSERT_EQUAL(4, esp.response_length);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY("OK\r\n", esp.response_buffer, 4);
+    TEST_ASSERT_EQUAL(2000, esp.last_uart_activity_ms);
+    TEST_ASSERT_EQUAL(0, spy_at_callback_fake.call_count);
+
+    TEST_ASSERT_EQUAL_PTR(esp.response_buffer, uart_read_fake.arg1_val);
+    TEST_ASSERT_EQUAL(ESP32_MAX_BUFFER_SIZE - 1, uart_read_fake.arg2_val);
+}
+
+void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_response_buffer_overflow_THEN_response_buffer_resets_AND_at_callback_fired(void)
+{
+    memset(esp.response_buffer, 'A', 254);
+    esp.response_length = 254;
+
+    // 1 byte pushed into ring buffer reaches 255
+    circ_buffer_write(&uart.rx_buffer, 'B');
+
+    esp.state = ESP32_WAITING_FOR_PROMPT;
+    esp.last_uart_activity_ms = 1000;
+    esp.timeout_ms = 5000;
+    esp.at_callback = spy_at_callback;
+    esp.context = (void *)0x5678;
+
+    HAL_GetTick_fake.return_val = 2000;
+
+    esp32_tick(&esp);
+
+    TEST_ASSERT_EQUAL(ESP32_IDLE, esp.state);
+    TEST_ASSERT_EQUAL(0, esp.response_length);
+    TEST_ASSERT_EQUAL(1, uart_flush_fake.call_count);
+    TEST_ASSERT_EQUAL_PTR(&uart, uart_flush_fake.arg0_val);
+
+    TEST_ASSERT_EQUAL(1, spy_at_callback_fake.call_count);
+    TEST_ASSERT_EQUAL(ESP32_OVERFLOW, spy_at_callback_fake.arg0_val);
+    TEST_ASSERT_NULL(spy_at_callback_fake.arg1_val);
+    TEST_ASSERT_EQUAL(0, spy_at_callback_fake.arg2_val);
+    TEST_ASSERT_EQUAL_PTR((void *)0x5678, spy_at_callback_fake.arg3_val);
+
+    TEST_ASSERT_EQUAL_PTR(&esp.response_buffer[254], uart_read_fake.arg1_val);
+    TEST_ASSERT_EQUAL(1, uart_read_fake.arg2_val);
+}
+
+void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_bytes_not_read_AND_timeout_not_reached_THEN_state_stays_the_same(void)
+{
+    esp.state = ESP32_WAITING_FOR_PROMPT;
+    esp.last_uart_activity_ms = 1000;
+    esp.timeout_ms = 5000;
+    esp.at_callback = spy_at_callback;
+    esp.response_length = 3;
+    memcpy(esp.response_buffer, "XYZ", 3);
+
+    HAL_GetTick_fake.return_val = 4000; // 4000 - 1000 <= 5000
+
+    esp32_tick(&esp);
+
+    TEST_ASSERT_EQUAL(ESP32_WAITING_FOR_PROMPT, esp.state);
+    TEST_ASSERT_EQUAL(3, esp.response_length);
+    TEST_ASSERT_EQUAL(1000, esp.last_uart_activity_ms);
+    TEST_ASSERT_EQUAL(0, spy_at_callback_fake.call_count);
+
+    TEST_ASSERT_EQUAL_PTR(&esp.response_buffer[3], uart_read_fake.arg1_val);
+    TEST_ASSERT_EQUAL(252, uart_read_fake.arg2_val);
+}
+
+void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_bytes_not_read_AND_timeout_reached_THEN_response_buffer_resets_AND_at_callback_fired(void)
+{
+    esp.state = ESP32_WAITING_FOR_PROMPT;
+    esp.last_uart_activity_ms = 1000;
+    esp.timeout_ms = 5000;
+    esp.at_callback = spy_at_callback;
+    esp.context = (void *)0xDEAD;
+    esp.response_length = 5;
+    memcpy(esp.response_buffer, "HELLO", 5);
+
+    HAL_GetTick_fake.return_val = 6001; // 6001 - 1000 > 5000
+
+    esp32_tick(&esp);
+
+    TEST_ASSERT_EQUAL(ESP32_IDLE, esp.state);
+    TEST_ASSERT_EQUAL(0, esp.response_length);
+
+    TEST_ASSERT_EQUAL(1, spy_at_callback_fake.call_count);
+    TEST_ASSERT_EQUAL(ESP32_TIMEOUT, spy_at_callback_fake.arg0_val);
+    TEST_ASSERT_NULL(spy_at_callback_fake.arg1_val);
+    TEST_ASSERT_EQUAL(0, spy_at_callback_fake.arg2_val);
+    TEST_ASSERT_EQUAL_PTR((void *)0xDEAD, spy_at_callback_fake.arg3_val);
+
+    TEST_ASSERT_EQUAL_PTR(&esp.response_buffer[5], uart_read_fake.arg1_val);
+    TEST_ASSERT_EQUAL(250, uart_read_fake.arg2_val);
+}
+
+void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_buffer_reaches_max_AND_prompt_valid_THEN_prompt_parsed_successfully(void)
+{
+    uint8_t prompt_bytes[] = "OK\r\n\r\n>";
+    uint16_t prompt_len = sizeof(prompt_bytes) - 1;
+    uint16_t prefix_len = 248; // 255 - 7 = 248 bytes
+    memset(esp.response_buffer, 'X', prefix_len);
+    esp.response_length = prefix_len;
+
+    for(uint16_t i = 0; i < prompt_len; i++) {
+        circ_buffer_write(&uart.rx_buffer, prompt_bytes[i]);
+    }
+
+    esp.state = ESP32_WAITING_FOR_PROMPT;
+    esp.last_uart_activity_ms = 1000;
+    esp.timeout_ms = 5000;
+    esp.at_callback = spy_at_callback;
+    esp.context = (void *)0x1234;
+
+    HAL_GetTick_fake.return_val = 2000;
+
+    esp32_tick(&esp);
+
+    TEST_ASSERT_EQUAL(ESP32_SENDING_BIN, esp.state);
+    TEST_ASSERT_EQUAL(0, esp.response_length);
+    TEST_ASSERT_EQUAL(0, uart_flush_fake.call_count);
+    TEST_ASSERT_EQUAL(0, spy_at_callback_fake.call_count);
+
+    TEST_ASSERT_EQUAL_PTR(&esp.response_buffer[248], uart_read_fake.arg1_val);
+    TEST_ASSERT_EQUAL(7, uart_read_fake.arg2_val);
+}
+
+void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_buffer_reaches_max_AND_error_valid_THEN_error_parsed_successfully(void)
+{
+    uint8_t error_bytes[] = "ERROR\r\n";
+    uint16_t error_len = sizeof(error_bytes) - 1;
+    uint16_t prefix_len = 248; // 255 - 7 = 248 bytes
+    memset(esp.response_buffer, 'X', prefix_len);
+    esp.response_length = prefix_len;
+
+    for(uint16_t i = 0; i < error_len; i++) {
+        circ_buffer_write(&uart.rx_buffer, error_bytes[i]);
+    }
+
+    esp.state = ESP32_WAITING_FOR_PROMPT;
+    esp.last_uart_activity_ms = 1000;
+    esp.timeout_ms = 5000;
+    esp.at_callback = spy_at_callback;
+    esp.context = (void *)0xABCD;
+
+    HAL_GetTick_fake.return_val = 2000;
+
+    esp32_tick(&esp);
+
+    TEST_ASSERT_EQUAL(ESP32_IDLE, esp.state);
+    TEST_ASSERT_EQUAL(0, esp.response_length);
+    TEST_ASSERT_EQUAL(1, spy_at_callback_fake.call_count);
+    TEST_ASSERT_EQUAL(ESP32_ERROR, spy_at_callback_fake.arg0_val);
+    TEST_ASSERT_EQUAL_PTR((void *)0xABCD, spy_at_callback_fake.arg3_val);
+
+    TEST_ASSERT_EQUAL_PTR(&esp.response_buffer[248], uart_read_fake.arg1_val);
+    TEST_ASSERT_EQUAL(7, uart_read_fake.arg2_val);
+}
+
+void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_buffer_already_full_AND_no_read_THEN_overflow_fires_without_timeout(void)
+{
+    memset(esp.response_buffer, 'Z', 255);
+    esp.response_length = 255;
+
+    esp.state = ESP32_WAITING_FOR_PROMPT;
+    esp.last_uart_activity_ms = 1000;
+    esp.timeout_ms = 5000;
+    esp.at_callback = spy_at_callback;
+    esp.context = (void *)0x9999;
+
+    // Time difference is well within timeout (2000 - 1000 <= 5000), read_in_tick will be 0
+    HAL_GetTick_fake.return_val = 2000;
+
+    esp32_tick(&esp);
+
+    // Verifies it doesn't get blocked behind read_in_tick == 0 or wait for timeout
+    TEST_ASSERT_EQUAL(ESP32_IDLE, esp.state);
+    TEST_ASSERT_EQUAL(0, esp.response_length);
+    TEST_ASSERT_EQUAL(1, uart_flush_fake.call_count);
+    TEST_ASSERT_EQUAL_PTR(&uart, uart_flush_fake.arg0_val);
+
+    TEST_ASSERT_EQUAL(1, spy_at_callback_fake.call_count);
+    TEST_ASSERT_EQUAL(ESP32_OVERFLOW, spy_at_callback_fake.arg0_val);
+    TEST_ASSERT_NULL(spy_at_callback_fake.arg1_val);
+    TEST_ASSERT_EQUAL(0, spy_at_callback_fake.arg2_val);
+    TEST_ASSERT_EQUAL_PTR((void *)0x9999, spy_at_callback_fake.arg3_val);
+
+    TEST_ASSERT_EQUAL(0, uart_read_fake.call_count);
+}
+
 int main() {
     UNITY_BEGIN();
 
@@ -728,7 +991,7 @@ int main() {
     RUN_TEST(GIVEN_ESP32_SENDING_state_WHEN_esp32_tick_called_AND_no_bytes_written_AND_timeout_reached_THEN_at_callback_triggered_with_timeout);
     RUN_TEST(GIVEN_ESP32_SENDING_state_WHEN_esp32_tick_called_AND_no_bytes_written_AND_timeout_not_reached_THEN_at_callback_not_triggered);
 
-    printf("Handling ESP32_RECEIVINGstate\n");
+    printf("Handling ESP32_RECEIVING state\n");
     RUN_TEST(GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_at_response_parsed_THEN_transitions_to_ESP32_IDLE_AND_response_consumed);
     RUN_TEST(GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_at_response_not_parsed_THEN_state_stays_the_same);
     RUN_TEST(GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_response_buffer_overflow_THEN_response_buffer_resets_AND_at_callback_fired);
@@ -736,6 +999,17 @@ int main() {
     RUN_TEST(GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_bytes_not_read_AND_timeout_reached_THEN_response_buffer_resest_AND_at_callback_fired);
     RUN_TEST(GIVEN_ESP32_RECEIVING_state_WHEN_buffer_reaches_max_AND_response_valid_THEN_response_parsed_successfully);
     RUN_TEST(GIVEN_ESP32_RECEIVING_state_WHEN_buffer_reaches_max_AND_response_unparseable_THEN_overflow_fired);
+
+    printf("Handling ESP32_WAITING_FOR_PROMPT state\n");
+    RUN_TEST(GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_prompt_received_THEN_transitions_to_ESP32_SENDING_BIN_AND_response_consumed);
+    RUN_TEST(GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_error_received_THEN_transitions_to_ESP32_IDLE_AND_at_callback_fired_with_error);
+    RUN_TEST(GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_prompt_not_parsed_THEN_state_stays_the_same);
+    RUN_TEST(GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_bytes_not_read_AND_timeout_not_reached_THEN_state_stays_the_same);
+    RUN_TEST(GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_bytes_not_read_AND_timeout_reached_THEN_response_buffer_resets_AND_at_callback_fired);
+    RUN_TEST(GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_response_buffer_overflow_THEN_response_buffer_resets_AND_at_callback_fired);
+    RUN_TEST(GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_buffer_reaches_max_AND_prompt_valid_THEN_prompt_parsed_successfully);
+    RUN_TEST(GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_buffer_reaches_max_AND_error_valid_THEN_error_parsed_successfully);
+    RUN_TEST(GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_buffer_already_full_AND_no_read_THEN_overflow_fires_without_timeout);
     printf("\n");
 
     return UNITY_END();
