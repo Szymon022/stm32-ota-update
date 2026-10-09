@@ -1016,6 +1016,149 @@ void GIVEN_status_packet_sending_WHEN_on_send_status_packet_called_with_ERROR_TH
     TEST_ASSERT_EQUAL(SOCKET_IDLE, client.state);
 }
 
+void GIVEN_SOCKET_SENDING_state_WHEN_socket_tick_called_THEN_waits_for_completion_AND_state_unchanged(void)
+{
+    socket_init(&client, &dummy_esp32, spy_connection_callback, spy_data_callback, NULL);
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_SENDING;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(SOCKET_SENDING, client.state);
+    TEST_ASSERT_EQUAL(0, framer_get_packet_fake.call_count);
+    TEST_ASSERT_EQUAL(1, esp32_tick_fake.call_count);
+    TEST_ASSERT_EQUAL_PTR(&dummy_esp32, esp32_tick_fake.arg0_val);
+}
+
+void GIVEN_SOCKET_RECEIVING_STATUS_and_packet_available_WHEN_socket_tick_called_THEN_transitions_to_PROCESSING_STATUS(void)
+{
+    socket_init(&client, &dummy_esp32, spy_connection_callback, spy_data_callback, NULL);
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_RECEIVING_STATUS;
+    client.last_send_timestamp_ms = 1000;
+    HAL_GetTick_fake.return_val = 2000;
+
+    framer_get_packet_fake.return_val = true;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(SOCKET_PROCESSING_STATUS, client.state);
+    TEST_ASSERT_EQUAL(1, framer_get_packet_fake.call_count);
+    TEST_ASSERT_EQUAL_PTR(&client.framer, framer_get_packet_fake.arg0_val);
+    TEST_ASSERT_EQUAL_PTR(&client.received_packet, framer_get_packet_fake.arg1_val);
+    TEST_ASSERT_EQUAL(0, framer_consume_packet_fake.call_count);
+}
+
+void GIVEN_SOCKET_RECEIVING_STATUS_and_no_packet_WHEN_within_timeout_THEN_state_stays_RECEIVING_STATUS(void)
+{
+    socket_init(&client, &dummy_esp32, spy_connection_callback, spy_data_callback, NULL);
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_RECEIVING_STATUS;
+    client.last_send_timestamp_ms = 1000;
+
+    // 4999 ms elapsed (< 5000 ms threshold)
+    HAL_GetTick_fake.return_val = 5999;
+    framer_get_packet_fake.return_val = false;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(SOCKET_RECEIVING_STATUS, client.state);
+    TEST_ASSERT_EQUAL(1, framer_get_packet_fake.call_count);
+    TEST_ASSERT_EQUAL(0, spy_send_callback_fake.call_count);
+    TEST_ASSERT_EQUAL(0, spy_connection_callback_fake.call_count);
+}
+
+void GIVEN_SOCKET_RECEIVING_STATUS_and_timeout_exceeded_WHEN_resend_counter_below_max_THEN_transitions_to_STARTING_RESEND(void)
+{
+    socket_init(&client, &dummy_esp32, spy_connection_callback, spy_data_callback, NULL);
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_RECEIVING_STATUS;
+    client.last_send_timestamp_ms = 1000;
+    client.resend_counter = 4; // Below MAX_RESEND_COUNT (5)
+
+    // > 5000 ms elapsed
+    HAL_GetTick_fake.return_val = 6001;
+    framer_get_packet_fake.return_val = false;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(SOCKET_STARTING_RESEND, client.state);
+    TEST_ASSERT_EQUAL(0, spy_send_callback_fake.call_count);
+    TEST_ASSERT_EQUAL(0, spy_connection_callback_fake.call_count);
+}
+
+void GIVEN_SOCKET_RECEIVING_STATUS_and_timeout_exceeded_WHEN_resend_counter_reaches_max_THEN_aborts_send_AND_disconnects(void)
+{
+    socket_init(&client, &dummy_esp32, spy_connection_callback, spy_data_callback, (void *)0xABCD);
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_RECEIVING_STATUS;
+    client.send_callback = spy_send_callback;
+    client.last_send_timestamp_ms = 1000;
+    client.resend_counter = 5; // Equals MAX_RESEND_COUNT (5)
+
+    // > 5000 ms elapsed
+    HAL_GetTick_fake.return_val = 6001;
+    framer_get_packet_fake.return_val = false;
+
+    socket_tick(&client);
+
+    // State reset to IDLE and connection dropped
+    TEST_ASSERT_EQUAL(SOCKET_IDLE, client.state);
+    TEST_ASSERT_EQUAL(SOCKET_DISCONNECTED, client.connection_state);
+    TEST_ASSERT_NULL(client.send_callback);
+
+    // Verify send_callback fired with SOCKET_STATUS_TIMEOUT
+    TEST_ASSERT_EQUAL(1, spy_send_callback_fake.call_count);
+    TEST_ASSERT_EQUAL(SOCKET_STATUS_TIMEOUT, spy_send_callback_fake.arg0_val);
+    TEST_ASSERT_EQUAL_PTR((void *)0xABCD, spy_send_callback_fake.arg1_val);
+
+    // Verify connection_callback informed of disconnect
+    TEST_ASSERT_EQUAL(1, spy_connection_callback_fake.call_count);
+    TEST_ASSERT_FALSE(spy_connection_callback_fake.arg0_val);
+    TEST_ASSERT_EQUAL_PTR((void *)0xABCD, spy_connection_callback_fake.arg1_val);
+}
+
+void GIVEN_SOCKET_RECEIVING_STATUS_WHEN_elapsed_time_is_exactly_5000ms_THEN_state_stays_RECEIVING_STATUS(void)
+{
+    socket_init(&client, &dummy_esp32, spy_connection_callback, spy_data_callback, NULL);
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_RECEIVING_STATUS;
+    client.last_send_timestamp_ms = 1000;
+
+    // Exactly 5000 ms elapsed -> condition (> 5000) evaluates to false
+    HAL_GetTick_fake.return_val = 6000;
+    framer_get_packet_fake.return_val = false;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(SOCKET_RECEIVING_STATUS, client.state);
+    TEST_ASSERT_EQUAL(0, spy_send_callback_fake.call_count);
+    TEST_ASSERT_EQUAL(0, spy_connection_callback_fake.call_count);
+}
+
+void GIVEN_SOCKET_RECEIVING_STATUS_and_timeout_exceeded_WHEN_send_callback_is_NULL_THEN_disconnects_safely_without_crash(void)
+{
+    socket_init(&client, &dummy_esp32, spy_connection_callback, spy_data_callback, (void *)0xABCD);
+    client.connection_state = SOCKET_CONNECTED;
+    client.state = SOCKET_RECEIVING_STATUS;
+    client.send_callback = NULL; // Explicitly NULL
+    client.last_send_timestamp_ms = 1000;
+    client.resend_counter = 5;
+
+    HAL_GetTick_fake.return_val = 6001;
+    framer_get_packet_fake.return_val = false;
+
+    socket_tick(&client);
+
+    TEST_ASSERT_EQUAL(SOCKET_IDLE, client.state);
+    TEST_ASSERT_EQUAL(SOCKET_DISCONNECTED, client.connection_state);
+    TEST_ASSERT_EQUAL(0, spy_send_callback_fake.call_count);
+
+    // Verify connection callback is still notified
+    TEST_ASSERT_EQUAL(1, spy_connection_callback_fake.call_count);
+    TEST_ASSERT_FALSE(spy_connection_callback_fake.arg0_val);
+}
+
 // SOCKET_CONNECTED
 // SOCKET_SENDING
 void GIVEN_SOCKET_SENDING_state_WHEN_socket_tick_called_AND_esp_send_not_complete_THEN_state_stays_the_same();
@@ -1135,6 +1278,17 @@ int main() {
     RUN_TEST(GIVEN_PROCESSING_RECEIVED_PACKET_WHEN_status_send_rejected_THEN_transitions_to_IDLE_AND_packet_not_consumed);
     RUN_TEST(GIVEN_status_packet_sending_WHEN_on_send_status_packet_called_with_OK_THEN_transitions_to_on_status_send_state);
     RUN_TEST(GIVEN_status_packet_sending_WHEN_on_send_status_packet_called_with_ERROR_THEN_transitions_to_IDLE);
+
+    printf("Handling SOCKET_SENDING state\n");
+    RUN_TEST(GIVEN_SOCKET_SENDING_state_WHEN_socket_tick_called_THEN_waits_for_completion_AND_state_unchanged);
+
+    printf("Handling SOCKET_RECEIVING_STATUS state\n");
+    RUN_TEST(GIVEN_SOCKET_RECEIVING_STATUS_and_packet_available_WHEN_socket_tick_called_THEN_transitions_to_PROCESSING_STATUS);
+    RUN_TEST(GIVEN_SOCKET_RECEIVING_STATUS_and_no_packet_WHEN_within_timeout_THEN_state_stays_RECEIVING_STATUS);
+    RUN_TEST(GIVEN_SOCKET_RECEIVING_STATUS_and_timeout_exceeded_WHEN_resend_counter_below_max_THEN_transitions_to_STARTING_RESEND);
+    RUN_TEST(GIVEN_SOCKET_RECEIVING_STATUS_and_timeout_exceeded_WHEN_resend_counter_reaches_max_THEN_aborts_send_AND_disconnects);
+    RUN_TEST(GIVEN_SOCKET_RECEIVING_STATUS_WHEN_elapsed_time_is_exactly_5000ms_THEN_state_stays_RECEIVING_STATUS);
+    RUN_TEST(GIVEN_SOCKET_RECEIVING_STATUS_and_timeout_exceeded_WHEN_send_callback_is_NULL_THEN_disconnects_safely_without_crash);
 
     return UNITY_END();
 }
