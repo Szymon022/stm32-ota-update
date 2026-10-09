@@ -91,17 +91,17 @@ $(SOCKET_CLIENT_BIN): $(SOCKET_CLIENT_TEST_SOURCES) $(INCLUDES)
 
 TEST_TARGETS = $(ESP32_PARSERS_BIN) \
 			   $(PACKET_BIN) \
-			   $(CRC_BIN)
-				# $(ESP32_BIN) \
-				# $(ESP32_INIT_BIN)
+			   $(CRC_BIN) \
+			   $(ESP32_BIN) \
+			   $(ESP32_INIT_BIN)
 				# $(SOCKET_CLIENT_BIN)
 
 unit_tests: $(TEST_TARGETS)
 	@./$(ESP32_PARSERS_BIN)
 	@./$(PACKET_BIN)
 	@./$(CRC_BIN)
-	# @./$(ESP32_BIN)
-	# @./$(ESP32_INIT_BIN)
+	@./$(ESP32_BIN)
+	@./$(ESP32_INIT_BIN)
 	# @./$(SOCKET_CLIENT_BIN)
 
 clean:
