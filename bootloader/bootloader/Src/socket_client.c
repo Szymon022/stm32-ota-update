@@ -343,7 +343,6 @@ static void handle_connected_state(SocketClient *client)
         default:
             break;
     }
-    esp32_tick(client->esp32);
 }
 
 void socket_tick(SocketClient *client) 
