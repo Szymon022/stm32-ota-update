@@ -97,11 +97,15 @@ Drivers/uart/Src/uart.c \
 Src/bootloader.c \
 Src/esp32_init.c \
 Src/main.c \
+Src/protocol/crc.c \
+Src/protocol/packet.c \
+Src/socket_client.c \
 Src/stm32f4xx_hal_msp.c \
 Src/stm32f4xx_it.c \
 Src/syscalls.c \
 Src/sysmem.c \
-Src/system_stm32f4xx.c
+Src/system_stm32f4xx.c \
+Src/protocol/framer.c
 
 
 CXX_SOURCES = \
@@ -203,7 +207,9 @@ C_INCLUDES =  \
 -IDrivers/STM32F4xx_HAL_Driver/Inc/Legacy \
 -IDrivers/esp32/Inc \
 -IDrivers/uart/Inc \
--IInc
+-IInc \
+-IInc/ota \
+-IInc/protocol
 
 
 

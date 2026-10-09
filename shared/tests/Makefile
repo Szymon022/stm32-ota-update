@@ -1,5 +1,6 @@
-CC = gcc
 CC_FLAGS = -Wall -Wextra -Wpedantic
+CC_DEFINES = -DUNITY_OUTPUT_COLOR
+CC = gcc $(CC_FLASH) $(CC_DEFINES)
 
 INCLUDES =  ../../libs/unity \
 			../datastructures/Inc \
@@ -23,7 +24,7 @@ all: clean $(TARGET)
 
 $(TARGET): $(ALL_SOURCES) $(INCLUDES)
 	mkdir -p $(OUTPUT_DIR)
-	$(CC) $(CC_FLAGS) $(INCLUDE_FLAGS) $(ALL_SOURCES) -o $@
+	$(CC) $(INCLUDE_FLAGS) $(ALL_SOURCES) -o $@
 
 clean:
 	rm -rf $(OUTPUT_DIR)

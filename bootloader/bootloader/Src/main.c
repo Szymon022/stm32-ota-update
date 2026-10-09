@@ -24,6 +24,7 @@
 #include "bootloader.h"
 #include "uart.h"
 #include "serial_modem.h"
+#include "socket_client.h"
 #include "esp32.h"
 #include "esp32_init.h"
 #include <stdio.h>
@@ -35,15 +36,11 @@
 
 typedef enum {
   APP_TIMER,
-  APP_ESP32_SENDING_AT_COMMAND,
-  APP_ESP32_RECEIVEING_AT_RESPONSE,
-
-  APP_ESP32_SEND_BINARY,
-  APP_ESP32_RECEIVE_BINARY_RESPONSE,
-
-  APP_ESP32_DISABLE_AUTOCONNECT,
-  APP_ESP32_DISABLING_AUTOCONNECT,
-  APP_LENOVO_SENDING_MESSAGE
+  APP_CONNECTING_TCP,
+  APP_WAIT_CONNECTING_TCP,
+  APP_SENDING_BINARY,
+  APP_WAIT_SENDING_BINARY,
+  APP_WAIT_FOR_RECEIVE
 } AppState;
 
 /* USER CODE END PTD */
@@ -80,27 +77,49 @@ static void MX_USART3_UART_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+static Uart serial_modem_uart, lenovo_uart;
+static uint8_t debug[256];
+static uint16_t debug_length;
 
-bool connect_esp32(Esp32 *esp) {
-  if(!esp) return false;
+static AppState app_state = APP_CONNECTING_TCP;
+static void on_network_status_changed(bool is_connected, void *context)
+{
+    if(is_connected) {
+        UART_WRITE_LITERAL(&lenovo_uart, "TCP connected\r\n");
+        app_state = APP_TIMER;
+    } else {
+        UART_WRITE_LITERAL(&lenovo_uart, "TCP disconnected. Trying to recover\r\n");
+        app_state = APP_CONNECTING_TCP;
+    }
+}
 
-  EspInit init_struct = (EspInit) {
-    .esp = esp,
-    .host = OTA_SERVER_IP,
-    .port = OTA_SERVER_PORT,
-    .wifi_ssid = WIFI_NAME,
-    .wifi_passwd = WIFI_PASSWORD
-  };
+static void on_packet_received(SocketStatus status, uint8_t *data, uint16_t length, void *context)
+{
+    if(!context) return;
 
-  while(1) {
-    esp_init_tick(&init_struct);
-    if(esp_is_initialized(&init_struct)) {
-      return true;
-    } else if(esp_is_init_error(&init_struct)) {
-      return false;
-    } 
-  }
-  return false;
+    if(status == SOCKET_STATUS_OK) {
+        debug_length = snprintf((char *)debug, sizeof(debug), "Received [%d bytes]: |%.*s|\n", length, length, data);
+    } else {
+        debug_length = snprintf((char *)debug, sizeof(debug), "Received status %d\n", status); 
+    }
+    app_state = APP_TIMER;
+    uart_write(&lenovo_uart, debug, debug_length);
+}
+
+static void on_binary_send(SocketStatus status, void *context)
+{
+    if(status == SOCKET_STATUS_OK) {
+        UART_WRITE_LITERAL(&lenovo_uart, "Binary send\r\n");
+        app_state = APP_WAIT_FOR_RECEIVE;
+        return;
+    } else if(status == SOCKET_STATUS_TIMEOUT) {
+        UART_WRITE_LITERAL(&lenovo_uart, "Binary send timeout. Retrying.\r\n");
+    } else if(status == SOCKET_STATUS_ERROR) {
+        UART_WRITE_LITERAL(&lenovo_uart, "Binary send error. Retrying\r\n");
+    } else if(status == SOCKET_STATUS_OVERFLOW) {
+        UART_WRITE_LITERAL(&lenovo_uart, "Binary send overflow. Retrying\r\n");
+    }
+    app_state = APP_TIMER;
 }
 
 /* USER CODE END 0 */
@@ -143,12 +162,11 @@ int main(void)
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
 
-  Uart serial_modem_uart, lenovo_uart;
 
-  uint8_t lenovo_tx_buffer[256];
-  uint8_t serial_modem_tx_buffer[64];
+  static uint8_t lenovo_tx_buffer[256*4*4];
+  static uint8_t serial_modem_tx_buffer[1024];
   // +1 becase implementation uses circular buffer which has real capacity of 1 less than buffer size
-  uint8_t serial_modem_rx_buffer[256 + 1];
+  static uint8_t serial_modem_rx_buffer[1024];
 
   bool serial_init = uart_init(
     &serial_modem_uart, 
@@ -171,160 +189,94 @@ int main(void)
     Error_Handler();
   }
 
-  SerialModem serial_modem;
+  static SerialModem serial_modem;
 
   if(!serial_modem_init(&serial_modem, &serial_modem_uart)) {
     Error_Handler();
   }
 
   Esp32 esp32;
-  if(!esp32_init(&esp32, &serial_modem)) {
+  if(!esp32_init(&esp32, &serial_modem_uart, NULL, NULL, NULL)) {
     Error_Handler();
   }
 
-  UART_WRITE_LITERAL(&lenovo_uart, "HELLO LENOVO!\r\n");
-
-  if(!connect_esp32(&esp32)) {
-    Error_Handler();
+  EspInit init;
+  if(!espinit(&init, &esp32, WIFI_NAME, WIFI_PASSWORD)) {
+      Error_Handler();
   }
-  UART_WRITE_LITERAL(&lenovo_uart, "Connected to tcp\r\n");
 
+  while(init.state != ESP_INIT_ERROR && init.state != ESP_INIT_DONE) {
+      espinit_tick(&init);
+  }
 
-  uint8_t command[] = "AT+CIPDINFO?\r\n";
-  // bootloader();
+  if(init.state == ESP_INIT_ERROR) {
+      UART_WRITE_LITERAL(&lenovo_uart, "ESP INIT ERROR\r\n");
+  } else {
+      UART_WRITE_LITERAL(&lenovo_uart, "ESP INIT DONE\r\n");
+  }
+
+  SocketClient sc;
+  if(!socket_init(&sc, &esp32, on_network_status_changed, on_packet_received, &sc)) {
+      Error_Handler();
+  }
+  UART_WRITE_LITERAL(&lenovo_uart, "Initialized SocketClient\r\n");
 
   uint32_t prev_time = HAL_GetTick();
-  uint8_t debug[256];
 
-  AppState app_state = APP_ESP32_DISABLE_AUTOCONNECT;
   uint32_t last_send = prev_time;
-
-  uint8_t *bin_response;
-  uint16_t bin_response_len;
+  uint32_t last_try_connect = prev_time;
 
   while (1)
   {
     uint32_t current_time = HAL_GetTick();
 
     switch(app_state) {
-      case APP_ESP32_DISABLE_AUTOCONNECT:
-      {
-        char cmd[] = "AT+CIPDINFO?\r\n";
-
-        Esp32Status status = esp32_send_at_command(&esp32, (uint8_t *)cmd, strlen(cmd));
-
-        if(status == ESP32_STATUS_OK) {
-          app_state = APP_ESP32_DISABLING_AUTOCONNECT;
-          break;
-        } else if(status != ESP32_STATUS_PENDING) {
-          Error_Handler();
+        case APP_CONNECTING_TCP:
+        {
+            if(current_time - last_try_connect >= 10000) {
+                UART_WRITE_LITERAL(&lenovo_uart, "Trying reconnect to TCP\r\n");
+                SocketTaskStatus s = socket_connect(&sc, OTA_SERVER_IP, OTA_SERVER_PORT);
+                if(s == SOCKET_TASK_REJECTED) {
+                    Error_Handler();
+                } else if(s == SOCKET_TASK_STARTED) {
+                    app_state = APP_WAIT_CONNECTING_TCP;
+                    last_try_connect = current_time;
+                }
+            }
+            break;
         }
-        break;
-      }
 
-      case APP_ESP32_DISABLING_AUTOCONNECT:
-      {
-        if(current_time - last_send > 200) {
-          UART_WRITE_LITERAL(&lenovo_uart, "Disabling autoconnect\r\n");
-          last_send = current_time;
+        case APP_WAIT_CONNECTING_TCP:
+            break;
+            
+        case APP_TIMER: 
+        {
+            if(current_time - last_send >= 200) {
+                SocketTaskStatus s = socket_send(&sc, (uint8_t *)"Hello world!", 14, on_binary_send);
+                if(s == SOCKET_TASK_STARTED) {
+                    app_state = APP_SENDING_BINARY;
+                    last_send = current_time;
+                } else if(s == SOCKET_TASK_REJECTED) {
+                    Error_Handler();
+                }
+            }
+            break;
         }
-        Esp32Status status = esp32_receive_at_response(&esp32, NULL, NULL);
-        if(status == ESP32_STATUS_PENDING) {
-          break;
-        } else if(status == ESP32_STATUS_OK) {
-          app_state = APP_TIMER;
-          break;
-        } else if(status == ESP32_STATUS_ERROR) {
-          app_state = APP_TIMER;
-          break;
-        } else {
-          Error_Handler();
+
+        case APP_SENDING_BINARY: 
+            break;
+
+        case APP_WAIT_FOR_RECEIVE:
+            break;
+
+        default:
+        {
+            UART_WRITE_LITERAL(&lenovo_uart, "Unknown app state\r\n");
+            Error_Handler();
         }
-        break;
-      }
-      
-    case APP_TIMER:
-      if(current_time - prev_time > 2000) {
-          prev_time = current_time;
-          app_state = APP_ESP32_SEND_BINARY;
-      }
-      break;
-
-    case APP_ESP32_SENDING_AT_COMMAND:
-      Esp32Status send_status = esp32_send_at_command(&esp32, command, sizeof(command) - 1);
-      if(send_status == ESP32_STATUS_OK) {
-        app_state = APP_ESP32_RECEIVEING_AT_RESPONSE;
-      } else {
-        uint16_t debug_length = snprintf((char *)debug, sizeof(debug), "esp32_send_at_command: %s\r\n", esp32_status_str(send_status));
-        uart_write(&lenovo_uart, debug, debug_length);
-        app_state = APP_TIMER;
-      }     
-
-      break;
-
-    case APP_ESP32_RECEIVEING_AT_RESPONSE:
-      uint8_t *response = NULL;
-      uint16_t response_length;
-      Esp32Status response_status = esp32_receive_at_response(&esp32, &response, &response_length);
-
-      if(response_status == ESP32_STATUS_PENDING) {
-        break;
-      }
-      
-      if(response_status == ESP32_STATUS_OK || response_status == ESP32_STATUS_ERROR) {
-        int debug_length = snprintf((char *)debug, sizeof(debug), "[%s:%d]:%.*s\r\n", "OK", response_length, response_length, response);
-        uart_write(&lenovo_uart, debug, debug_length);
-        app_state = APP_TIMER;
-      } else {
-        int debug_length = snprintf((char *)debug, sizeof(debug), "[%s:%d]:%.*s\r\n", esp32_status_str(response_status), response_length, response_length, response);
-        uart_write(&lenovo_uart, debug, debug_length);
-
-        app_state = APP_TIMER;
-      }
-      esp32_clear_at_response(&esp32);
-
-      break;
-    
-    case APP_ESP32_SEND_BINARY:
-    {
-      uint8_t cmd[] = "Hello World!";
-      Esp32Status status = esp32_send_binary(&esp32, cmd, sizeof(cmd) - 1);
-      if(status == ESP32_STATUS_OK) {
-        app_state = APP_ESP32_RECEIVE_BINARY_RESPONSE;
-        break;
-      } else if(status == ESP32_STATUS_PENDING) {
-        break;
-      } else {
-        uint16_t debug_length = snprintf((char *)debug, sizeof(debug), "esp32_send_binary: %s\r\n", esp32_status_str(status));
-        uart_write(&lenovo_uart, debug, debug_length);
-        app_state = APP_TIMER;
-      }
-      break;
     }
+    socket_tick(&sc);
 
-    case APP_ESP32_RECEIVE_BINARY_RESPONSE:
-    {
-      Esp32Status status = esp32_receive_at_response(&esp32, &bin_response, &bin_response_len);
-      if(status == ESP32_STATUS_OK) {
-        int debug_length = snprintf((char *)debug, sizeof(debug), "[%s:%d]:%.*s\r\n", esp32_status_str(response_status), bin_response_len, bin_response_len, bin_response);
-        uart_write(&lenovo_uart, debug, debug_length);
-        app_state = APP_TIMER;
-      } else if(status == ESP32_STATUS_PENDING) {
-        break;
-      } else {
-        uint16_t debug_length = snprintf((char *)debug, sizeof(debug), "esp32_receive_binary_response: %s\r\n", esp32_status_str(status));
-        uart_write(&lenovo_uart, debug, debug_length);
-        app_state = APP_TIMER;
-      }
-      break;
-    }
-
-    default:
-      UART_WRITE_LITERAL(&lenovo_uart, "Unknown app state\r\n");
-      Error_Handler();
-    }
-
-    esp32_tick(&esp32);
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
