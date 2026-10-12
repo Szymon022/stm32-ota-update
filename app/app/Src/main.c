@@ -23,6 +23,7 @@
 /* USER CODE BEGIN Includes */
 
 #include "uart.h"
+#include "flash/props.h"
 #include <string.h>
 
 /* USER CODE END Includes */

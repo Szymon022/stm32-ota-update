@@ -1,0 +1,10 @@
+#ifndef FLASH_H
+#define FLASH_H
+
+#define FLASH_PROPS_ADDR    (0x08008000)
+#define FLASH_STAGING_ADDR  (0x08040000)
+#define FLASH_APP_ADDR      (0x08010000)
+
+#define FLASH_PROPS_SECTOR_LEN (16 * 1024UL)
+
+#endif //FLASH_H

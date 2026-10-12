@@ -23,11 +23,14 @@
 /* USER CODE BEGIN Includes */
 #include "bootloader.h"
 #include "uart.h"
+#include <inttypes.h>
+#include "flash/props.h"
 #include "serial_modem.h"
 #include "socket_client.h"
 #include "esp32.h"
 #include "esp32_init.h"
 #include <stdio.h>
+#include <string.h>
 #include "secrets.h"
 /* USER CODE END Includes */
 
@@ -220,6 +223,15 @@ int main(void)
       Error_Handler();
   }
   UART_WRITE_LITERAL(&lenovo_uart, "Initialized SocketClient\r\n");
+
+  Properties props;
+
+  if(!get_props(&props)) {
+      UART_WRITE_LITERAL(&lenovo_uart, "Failed to read props\r\n");
+  } else {
+      uint16_t written = snprintf((char *)debug, sizeof(debug), "Read props [fw_version=%lu]\r\n", props.fw_version);
+      uart_write(&lenovo_uart, debug, written);
+  }
 
   uint32_t prev_time = HAL_GetTick();
 
