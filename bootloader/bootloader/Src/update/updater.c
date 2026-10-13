@@ -1,7 +1,9 @@
 #include "update/updater.h"
+#include "flash.h"
 #include "props.h"
 #include "socket_client.h"
 #include "secrets.h"
+#include "stm32f4xx_hal.h"
 #include "update/update_request.h"
 
 static void state_wait(Updater *u)
@@ -90,6 +92,34 @@ static void state_start_get_fw_chunk(Updater *u)
     }
 }
 
+static void state_save_chunk(Updater *u)
+{
+    if(HAL_FLASH_Unlock() != HAL_OK) {
+        u->state = UPDATER_ERROR;
+        return;
+    }
+
+    bool success = true;
+    for(uint16_t i = 0; i < u->fw_chunk_length; i++) {
+        uint32_t write_addr = FLASH_STAGING_ADDR + u->fw_bytes_received + i;
+        if(HAL_FLASH_Program(FLASH_TYPEPROGRAM_BYTE, write_addr, u->fw_chunk[i]) != HAL_OK) {
+            u->state = UPDATER_ERROR;
+            success = false;
+            break;
+        }
+    }   
+
+    if(success) {
+        if(u->fw_bytes_received < u->fw_version_info.total_size) {
+            u->state = UPDATER_START_SEND_GET_FW_CHUNK;
+        } else {
+            u->state = UPDATER_VERIFY_FIRMWARE;
+        }
+    }
+
+    HAL_FLASH_Lock();
+}
+
 static void state_start_disconnecting(Updater *u)
 {
     SocketTaskStatus status = socket_disconnect(u->client);
@@ -116,6 +146,7 @@ static void on_data_received(SocketStatus status, uint8_t *data, uint16_t length
         }
     } else if(u->state == UPDATER_WAIT_FOR_FW_CHUNK) {
         if(!parse_fw_chunk(data, length, u->fw_chunk, &u->fw_chunk_length)) return;
+        u->fw_bytes_received += u->fw_chunk_length;
         u->state = UPDATER_SAVE_CHUNK;
     }
 }
@@ -155,7 +186,8 @@ static UpdaterStateHandler handlers[] = {
     [UPDATER_SENDING_GET_FW_CHUNK] = state_wait,
     [UPDATER_WAIT_FOR_FW_CHUNK] = state_wait,
 
-    [UPDATER_SAVE_CHUNK] = state_wait, //stub
+    [UPDATER_SAVE_CHUNK] = state_save_chunk,
+    [UPDATER_VERIFY_FIRMWARE] = state_wait,
 
     [UPDATER_START_DISCONNECTING] = state_start_disconnecting,
     [UPDATER_DISCONNECTING] = state_wait,
