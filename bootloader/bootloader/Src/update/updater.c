@@ -1,4 +1,5 @@
 #include "update/updater.h"
+#include "props.h"
 #include "socket_client.h"
 #include "secrets.h"
 #include "update/update_request.h"
@@ -44,6 +45,51 @@ static void state_start_get_fw_version(Updater *u)
     }
 }
 
+static void state_verify_fw_version(Updater *u)
+{
+    Properties props;
+    if(!get_props(&props)) {
+        u->state = UPDATER_ERROR;
+        return;
+    }
+    
+    if(props.fw_version < u->fw_version_info.version) {
+        u->state = UPDATER_START_SEND_GET_FW_CHUNK;
+    } else {
+        u->state = UPDATER_FINISHED;
+    }
+}
+
+static void on_get_fw_chunk_send(SocketStatus status, void *context)
+{
+    if(!context) return;
+    Updater *u = context;
+
+    if(status == SOCKET_STATUS_OK) {
+        u->state = UPDATER_WAIT_FOR_FW_CHUNK;
+    } else {
+        u->state = UPDATER_ERROR;
+    }
+}
+
+static void state_start_get_fw_chunk(Updater *u)
+{
+    uint32_t bytes_left = u->fw_version_info.total_size - u->fw_bytes_received;
+    uint16_t chunk_size = bytes_left / 256;
+    u->request_length = get_fw_chunk_request(u->fw_bytes_received, chunk_size, u->request_buffer, sizeof(u->request_buffer));
+    if(u->request_length == 0) {
+        u->state = UPDATER_ERROR;
+        return;
+    }
+
+    SocketTaskStatus status = socket_send(u->client, u->request_buffer, u->request_length, on_get_fw_chunk_send);
+    if(status == SOCKET_TASK_REJECTED) {
+        u->state = UPDATER_ERROR;
+    } else if(status == SOCKET_TASK_STARTED) {
+        u->state = UPDATER_SENDING_GET_FW_CHUNK;
+    }
+}
+
 static void state_start_disconnecting(Updater *u)
 {
     SocketTaskStatus status = socket_disconnect(u->client);
@@ -66,8 +112,11 @@ static void on_data_received(SocketStatus status, uint8_t *data, uint16_t length
 
     if(u->state == UPDATER_WAIT_FOR_FW_VERSION_RESPONSE) {
         if(parse_fw_version_info(data, length, &u->fw_version_info)) {
-            //todo: check current fw version
+            u->state = UPDATER_VERIFY_FW_VERSION;
         }
+    } else if(u->state == UPDATER_WAIT_FOR_FW_CHUNK) {
+        if(!parse_fw_chunk(data, length, u->fw_chunk, &u->fw_chunk_length)) return;
+        u->state = UPDATER_SAVE_CHUNK;
     }
 }
 
@@ -92,11 +141,22 @@ typedef void (*UpdaterStateHandler)(Updater *updater);
 
 static UpdaterStateHandler handlers[] = {
     [UPDATER_IDLE] = state_wait,
+
     [UPDATER_START_CONNECTING] = state_start_connecting,
     [UPDATER_CONNECTING] = state_wait,
+
     [UPDATER_START_SEND_GET_FW_VERSION] = state_start_get_fw_version,
     [UPDATER_SENDING_GET_FW_VERSION] = state_wait,
     [UPDATER_WAIT_FOR_FW_VERSION_RESPONSE] = state_wait,
+
+    [UPDATER_VERIFY_FW_VERSION] = state_verify_fw_version,
+
+    [UPDATER_START_SEND_GET_FW_CHUNK] = state_start_get_fw_chunk,
+    [UPDATER_SENDING_GET_FW_CHUNK] = state_wait,
+    [UPDATER_WAIT_FOR_FW_CHUNK] = state_wait,
+
+    [UPDATER_SAVE_CHUNK] = state_wait, //stub
+
     [UPDATER_START_DISCONNECTING] = state_start_disconnecting,
     [UPDATER_DISCONNECTING] = state_wait,
     [UPDATER_FINISHED] = state_wait,

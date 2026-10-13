@@ -1,5 +1,6 @@
 #include "update/update_request.h"
 #include <stdint.h>
+#include <string.h>
 
 uint8_t get_version_request(uint8_t *buffer, uint16_t max_length)
 {
@@ -38,7 +39,7 @@ bool parse_fw_version_info(uint8_t *buffer, uint16_t length, FwVersionInfo *fw_i
     return true; 
 }
 
-bool parse_fw_chunk(uint8_t *buffer, uint16_t length, uint8_t **chunk_bytes, uint16_t *chunk_length)
+bool parse_fw_chunk(uint8_t *buffer, uint16_t length, uint8_t *chunk_bytes, uint16_t *chunk_length)
 {
     if(!buffer || length < 4) return false;
 
@@ -49,7 +50,10 @@ bool parse_fw_chunk(uint8_t *buffer, uint16_t length, uint8_t **chunk_bytes, uin
     
     if(length < payload_length + 4) return false;
 
-    if(chunk_bytes) *chunk_bytes = buffer + 4;
+    uint8_t *fw_start = buffer + 4;
+    if(chunk_bytes) {
+        memcpy(chunk_bytes, fw_start, payload_length);
+    }
     if(chunk_length) *chunk_length = payload_length;
 
     return true;

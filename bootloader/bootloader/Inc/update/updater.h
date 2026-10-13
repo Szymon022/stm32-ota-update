@@ -6,13 +6,25 @@
 
 typedef enum {
     UPDATER_IDLE,
+
     UPDATER_START_CONNECTING,
     UPDATER_CONNECTING,
+
     UPDATER_START_SEND_GET_FW_VERSION,
     UPDATER_SENDING_GET_FW_VERSION,
     UPDATER_WAIT_FOR_FW_VERSION_RESPONSE,
+
+    UPDATER_VERIFY_FW_VERSION,
+
+    UPDATER_START_SEND_GET_FW_CHUNK,
+    UPDATER_SENDING_GET_FW_CHUNK,
+    UPDATER_WAIT_FOR_FW_CHUNK,
+
+    UPDATER_SAVE_CHUNK,
+
     UPDATER_START_DISCONNECTING,
     UPDATER_DISCONNECTING,
+
     UPDATER_FINISHED,
     UPDATER_ERROR,
     __updater_state_count
@@ -23,6 +35,11 @@ typedef struct {
     UpdaterState state;
 
     FwVersionInfo fw_version_info;
+
+    uint32_t fw_bytes_received;
+
+    uint8_t fw_chunk[256];
+    uint16_t fw_chunk_length;
 
     uint8_t request_buffer[64];
     uint16_t request_length;
