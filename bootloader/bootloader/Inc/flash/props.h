@@ -8,6 +8,7 @@
 
 typedef struct {
     uint32_t fw_version;
+    uint32_t fw_length;
 } Properties;
 
 static_assert(sizeof(Properties) <= FLASH_PROPS_SECTOR_LEN, "Properties struct exceeded FLASH_PROPS_SECTOR_LEN!");

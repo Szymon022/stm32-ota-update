@@ -49,6 +49,11 @@ static void state_start_get_fw_version(Updater *u)
 
 static void state_verify_fw_version(Updater *u)
 {
+    if(u->fw_version_info.total_size > FLASH_STAGING_LEN && u->fw_version_info.total_size > FLASH_APP_LEN) {
+        u->state = UPDATER_ERROR;
+        return;
+    } 
+
     Properties props;
     if(!get_props(&props)) {
         u->state = UPDATER_ERROR;
@@ -103,7 +108,6 @@ static void state_save_chunk(Updater *u)
     for(uint16_t i = 0; i < u->fw_chunk_length; i++) {
         uint32_t write_addr = FLASH_STAGING_ADDR + u->fw_bytes_received + i;
         if(HAL_FLASH_Program(FLASH_TYPEPROGRAM_BYTE, write_addr, u->fw_chunk[i]) != HAL_OK) {
-            u->state = UPDATER_ERROR;
             success = false;
             break;
         }
@@ -113,11 +117,64 @@ static void state_save_chunk(Updater *u)
         if(u->fw_bytes_received < u->fw_version_info.total_size) {
             u->state = UPDATER_START_SEND_GET_FW_CHUNK;
         } else {
-            u->state = UPDATER_VERIFY_FIRMWARE;
+            u->state = UPDATER_CPY_STAGING_TO_APP;
         }
+    } else {
+        u->state = UPDATER_ERROR;
     }
 
     HAL_FLASH_Lock();
+}
+
+static void state_cpy_staging_to_app(Updater *u)
+{
+    if(HAL_FLASH_Unlock() != HAL_OK) {
+        u->state = UPDATER_ERROR;
+        return;
+    }
+
+    if(u->fw_bytes_received != u->fw_version_info.total_size) {
+        u->state = UPDATER_ERROR;
+        return;
+    }
+
+    uint8_t *staging_bytes = (uint8_t *)FLASH_STAGING_ADDR;
+
+    bool success = true;
+    for(uint16_t i = 0; i < u->fw_bytes_received; i++) {
+        if(HAL_FLASH_Program(FLASH_TYPEPROGRAM_BYTE, FLASH_APP_ADDR + i, staging_bytes[i]) != HAL_OK) {
+            //todo: what to do now? Now my app is corrupted
+            success = false;
+            break;
+        }
+    }
+
+    if(success) {
+        u->state = UPDATER_UPDATE_METADATA;
+    } else {
+        u->state = UPDATER_ERROR;
+    }
+    HAL_FLASH_Lock();
+}
+
+static void state_update_metadata(Updater *u)
+{
+    Properties props;
+    if(!get_props(&props)) {
+        //todo: what now? I have app copied but cant update properties?
+        u->state = UPDATER_ERROR;
+        return;
+    }
+
+    props.fw_version = u->fw_version_info.version;
+    props.fw_length = u->fw_version_info.total_size;
+
+    if(!save_props(&props)) {
+        u->state = UPDATER_ERROR;
+        return;
+    }
+
+    u->state = UPDATER_START_DISCONNECTING;
 }
 
 static void state_start_disconnecting(Updater *u)
@@ -141,9 +198,10 @@ static void on_data_received(SocketStatus status, uint8_t *data, uint16_t length
     }
 
     if(u->state == UPDATER_WAIT_FOR_FW_VERSION_RESPONSE) {
-        if(parse_fw_version_info(data, length, &u->fw_version_info)) {
-            u->state = UPDATER_VERIFY_FW_VERSION;
-        }
+        if(!parse_fw_version_info(data, length, &u->fw_version_info)) return;
+
+        u->state = UPDATER_VERIFY_FW_VERSION;
+        
     } else if(u->state == UPDATER_WAIT_FOR_FW_CHUNK) {
         if(!parse_fw_chunk(data, length, u->fw_chunk, &u->fw_chunk_length)) return;
         u->fw_bytes_received += u->fw_chunk_length;
@@ -157,8 +215,7 @@ static void on_connection_status_change(bool is_connected, void *context)
     Updater *u = context;
 
     if(is_connected && u->state == UPDATER_CONNECTING) {
-        //todo: move to fw version fetch
-        u->state = UPDATER_START_DISCONNECTING;
+        u->state = UPDATER_START_SEND_GET_FW_VERSION;
     } else if(!is_connected) {
         if(u->state == UPDATER_DISCONNECTING) {
             u->state = UPDATER_FINISHED;
@@ -187,7 +244,8 @@ static UpdaterStateHandler handlers[] = {
     [UPDATER_WAIT_FOR_FW_CHUNK] = state_wait,
 
     [UPDATER_SAVE_CHUNK] = state_save_chunk,
-    [UPDATER_VERIFY_FIRMWARE] = state_wait,
+    [UPDATER_CPY_STAGING_TO_APP] = state_cpy_staging_to_app,
+    [UPDATER_UPDATE_METADATA] = state_update_metadata,
 
     [UPDATER_START_DISCONNECTING] = state_start_disconnecting,
     [UPDATER_DISCONNECTING] = state_wait,
