@@ -67,6 +67,29 @@ static void state_verify_fw_version(Updater *u)
     }
 }
 
+static void state_erase_staging(Updater *u)
+{
+    if(HAL_FLASH_Unlock() != HAL_OK) {
+        u->state = UPDATER_ERROR;
+        return;
+    }
+
+    FLASH_EraseInitTypeDef erase;
+    erase.TypeErase = FLASH_TYPEERASE_SECTORS;
+    erase.Sector = FLASH_SECTOR_6;
+    erase.NbSectors = 2; //erase 6 and 7 sector
+    erase.VoltageRange = FLASH_VOLTAGE_RANGE_3;
+
+    uint32_t sector_error = 0;
+    if(HAL_FLASHEx_Erase(&erase, &sector_error) != HAL_OK) {
+        u->state = UPDATER_ERROR;
+        HAL_FLASH_Lock();
+        return;
+    }
+    HAL_FLASH_Lock();
+    u->state = UPDATER_START_SEND_GET_FW_CHUNK;
+}
+
 static void on_get_fw_chunk_send(SocketStatus status, void *context)
 {
     if(!context) return;
@@ -128,18 +151,30 @@ static void state_save_chunk(Updater *u)
 
 static void state_cpy_staging_to_app(Updater *u)
 {
-    if(HAL_FLASH_Unlock() != HAL_OK) {
-        u->state = UPDATER_ERROR;
-        return;
-    }
-
     if(u->fw_bytes_received != u->fw_version_info.total_size) {
         u->state = UPDATER_ERROR;
         return;
     }
 
-    uint8_t *staging_bytes = (uint8_t *)FLASH_STAGING_ADDR;
+    if(HAL_FLASH_Unlock() != HAL_OK) {
+        u->state = UPDATER_ERROR;
+        return;
+    }
 
+    FLASH_EraseInitTypeDef erase;
+    erase.TypeErase = FLASH_TYPEERASE_SECTORS;
+    erase.Sector = FLASH_SECTOR_4;
+    erase.NbSectors = 2; // erase 4 and 5 sectors - app sectors
+    erase.VoltageRange = VOLTAGE_RANGE_3;
+
+    uint32_t sector_error;
+    if(HAL_FLASHEx_Erase(&erase, &sector_error) != HAL_OK) {
+        u->state = UPDATER_ERROR;
+        HAL_FLASH_Lock();
+        return;
+    }
+
+    uint8_t *staging_bytes = (uint8_t *)FLASH_STAGING_ADDR;
     bool success = true;
     for(uint16_t i = 0; i < u->fw_bytes_received; i++) {
         if(HAL_FLASH_Program(FLASH_TYPEPROGRAM_BYTE, FLASH_APP_ADDR + i, staging_bytes[i]) != HAL_OK) {
@@ -199,9 +234,7 @@ static void on_data_received(SocketStatus status, uint8_t *data, uint16_t length
 
     if(u->state == UPDATER_WAIT_FOR_FW_VERSION_RESPONSE) {
         if(!parse_fw_version_info(data, length, &u->fw_version_info)) return;
-
         u->state = UPDATER_VERIFY_FW_VERSION;
-        
     } else if(u->state == UPDATER_WAIT_FOR_FW_CHUNK) {
         if(!parse_fw_chunk(data, length, u->fw_chunk, &u->fw_chunk_length)) return;
         u->fw_bytes_received += u->fw_chunk_length;
@@ -238,6 +271,8 @@ static UpdaterStateHandler handlers[] = {
     [UPDATER_WAIT_FOR_FW_VERSION_RESPONSE] = state_wait,
 
     [UPDATER_VERIFY_FW_VERSION] = state_verify_fw_version,
+
+    [UPDATER_ERASE_STAGING] = state_erase_staging,
 
     [UPDATER_START_SEND_GET_FW_CHUNK] = state_start_get_fw_chunk,
     [UPDATER_SENDING_GET_FW_CHUNK] = state_wait,
