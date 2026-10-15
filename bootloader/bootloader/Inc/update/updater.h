@@ -4,6 +4,8 @@
 #include "socket_client.h"
 #include "update/update_request.h"
 
+static const uint8_t UPDATER_MAX_NET_RETRIES = 3;
+
 typedef enum {
     UPDATER_IDLE,
 
@@ -34,12 +36,24 @@ typedef enum {
     __updater_state_count
 } UpdaterState;
 
+typedef enum {
+    UPDATER_ERROR_NONE,
+    UPDATER_ERROR_NETWORK,
+    UPDATER_ERROR_LOGIC,
+    UPDATER_ERROR_IMAGE_TOO_LARGE,
+    UPDATER_ERROR_IMAGE_0_SIZE,
+    UPDATER_ERROR_APP_SECTOR_CORRUPTED,
+    UPDATER_ERROR_FLASH
+} UpdaterError;
+
 typedef struct {
     SocketClient *client;
     UpdaterState state;
+    UpdaterError error;
 
     FwVersionInfo fw_version_info;
 
+    uint8_t retries;
     uint32_t fw_bytes_received;
 
     uint8_t fw_chunk[256];
