@@ -4,6 +4,23 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+
+#ifdef TEST
+
+#define FLASH_PROPS_SECTOR_LEN  (16 * 1024UL)
+#define FLASH_STAGING_LEN       (256 * 1024UL)
+#define FLASH_APP_LEN           (192 * 1024UL)
+
+extern uint8_t flash_props[FLASH_PROPS_SECTOR_LEN];
+extern uint8_t flash_staging[FLASH_StAGING_LEN];
+extern uint8_t flash_app[FLASH_APP_LEN];
+
+#define FLASH_PROPS_ADDR    ((uintptr_t)flash_props)
+#define FLASH_STAGING_ADDR  ((uintptr_t)flash_staging)
+#define FLASH_APP_ADDR      ((uintptr_t)flash_app)
+
+#else
+
 #define FLASH_PROPS_ADDR    (0x08008000)
 #define FLASH_STAGING_ADDR  (0x08040000)
 #define FLASH_APP_ADDR      (0x08010000)
@@ -11,5 +28,7 @@
 #define FLASH_PROPS_SECTOR_LEN  (16 * 1024UL)
 #define FLASH_STAGING_LEN       (256 * 1024UL)
 #define FLASH_APP_LEN           (192 * 1024UL)
+
+#endif // TEST
 
 #endif //FLASH_H

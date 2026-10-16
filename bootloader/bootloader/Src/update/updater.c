@@ -311,7 +311,7 @@ static void on_connection_status_change(bool is_connected, void *context)
     } else if(!is_connected) {
         if(u->state == UPDATER_START_DISCONNECTING || u->state == UPDATER_DISCONNECTING) {
             u->state = (u->error == UPDATER_ERROR_NONE) ? UPDATER_FINISHED : UPDATER_ERROR;
-        } else if(u->state == UPDATER_SAVE_CHUNK && u->fw_bytes_received == u->fw_version_info.total_size) { 
+        } else if(u->state == UPDATER_SAVE_CHUNK && (u->fw_bytes_received + u->fw_chunk_length == u->fw_version_info.total_size)) { 
             // at this point server send last chunk and we have full firmware
         } else if(u->state == UPDATER_UPDATE_METADATA || u->state == UPDATER_CPY_STAGING_TO_APP) {
             // at this point all bytes are fetched and no network is not a problem
@@ -376,6 +376,8 @@ void updater_tick(Updater *u)
 void updater_start_update(Updater *u)
 {
     if(!u) return;
+    if(u->state != UPDATER_IDLE && u->state != UPDATER_ERROR && u->state != UPDATER_FINISHED) return;
+
     u->error = UPDATER_ERROR_NONE;
     u->state = UPDATER_START_CONNECTING;
     u->fw_bytes_received = 0;
