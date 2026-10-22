@@ -371,6 +371,7 @@ void updater_tick(Updater *u)
 {
     if(!u || u->state >= __updater_state_count) return;
     handlers[u->state](u);
+    socket_tick(u->client);
 }
 
 void updater_start_update(Updater *u)
