@@ -23,6 +23,9 @@ bool esp32_init(Esp32 *esp32, Uart *uart, Esp32IpdCallback ipd_callback, Esp32Ne
     esp32->send_length = 0;
     esp32->total_send = 0;
 
+    esp32->rx_mode = RX_TEXT;
+    esp32->ipd_length = 0;
+    esp32->ipd_remaining = 0;
     esp32->response_length = 0;
 
     return true;
@@ -34,26 +37,6 @@ static void consume_response(Esp32 *esp32, uint16_t consumed_length)
     memmove(esp32->response_buffer, esp32->response_buffer + consumed_length, bytes_remaining);
     esp32->response_length -= consumed_length;
     esp32->response_buffer[esp32->response_length] = '\0';
-}
-
-static void consume_ipd_messages(Esp32 *esp32)
-{
-    uint8_t *payload;
-    uint16_t payload_length;
-    uint8_t *ipd_start;
-    uint16_t ipd_length;
-    while(parse_ipd_message(esp32->response_buffer, esp32->response_length, &payload, &payload_length, &ipd_start, &ipd_length)) {
-        if(esp32->ipd_callback) {
-            esp32->ipd_callback(payload, payload_length, esp32->context);
-        }
-
-        uint16_t ipd_start_offset = ipd_start - esp32->response_buffer;
-        uint16_t bytes_after_ipd = esp32->response_length - ipd_start_offset - ipd_length;
-
-        memmove(ipd_start, ipd_start + ipd_length, bytes_after_ipd);
-        esp32->response_length -= ipd_length;
-        esp32->response_buffer[esp32->response_length] = '\0';
-    }
 }
 
 static void consume_network_events(Esp32 *esp32)
@@ -83,22 +66,88 @@ static void consume_network_events(Esp32 *esp32)
     }
 }
 
+static void process_rx(Esp32 *esp32, uint8_t *rx_bytes, uint16_t length) 
+{
+    if(!esp32 || !rx_bytes) return;
+
+    uint16_t i = 0;
+    while(i < length) {
+        switch(esp32->rx_mode) {
+            case RX_TEXT:
+            {
+                if(esp32->response_length >= ESP32_MAX_BUFFER_SIZE - 1) {
+                    memmove(esp32->response_buffer, esp32->response_buffer + 1, esp32->response_length - 1);
+                    esp32->response_length--;
+                }
+
+                esp32->response_buffer[esp32->response_length] = rx_bytes[i];
+                esp32->response_length += 1;
+                i += 1;
+
+                if(esp32->response_length >= IPD_HEADER_LEN) {
+                    if(memcmp(esp32->response_buffer + esp32->response_length - IPD_HEADER_LEN, IPD_HEADER, IPD_HEADER_LEN) == 0) {
+                        esp32->response_length -= IPD_HEADER_LEN;
+                        esp32->ipd_length = 0;
+                        esp32->rx_mode = RX_IPD_LENGTH;
+                    }
+                }
+
+                break;
+            }
+
+            case RX_IPD_LENGTH:
+            {
+                uint8_t c = rx_bytes[i++];
+                if(c >= '0' && c <= '9' && esp32->ipd_length <= 4096) {
+                    esp32->ipd_length = esp32->ipd_length * 10 + (c - '0');
+                } else if(c == ':' && esp32->ipd_length > 0) {
+                    esp32->ipd_remaining = esp32->ipd_length;
+                    esp32->rx_mode = RX_IPD_DATA;
+                } else {
+                    esp32->rx_mode = RX_TEXT;
+                }
+                break;
+            }
+
+            case RX_IPD_DATA:
+            {
+                uint16_t take = length - i;
+                if(take > esp32->ipd_remaining) {
+                    take = esp32->ipd_remaining;
+                }
+                if(esp32->ipd_callback) {
+                    esp32->ipd_callback(rx_bytes + i, take, esp32->context);
+                }
+                esp32->ipd_remaining -= take;
+                i += take;
+                if(esp32->ipd_remaining == 0) {
+                    esp32->rx_mode = RX_TEXT;
+                }
+
+                break;
+            }
+        }
+    }
+}
+
 void esp32_tick(Esp32 *esp32) {
     if(!esp32) return;
 
-    uint16_t space_left = (ESP32_MAX_BUFFER_SIZE - 1) - esp32->response_length;
+    uint8_t rx[64];
     uint16_t read_in_tick = 0;
-    if(space_left > 0) {
-        read_in_tick = uart_read(esp32->uart, esp32->response_buffer + esp32->response_length, space_left);
-        esp32->response_length += read_in_tick;
-        esp32->response_buffer[esp32->response_length] = '\0';
+    uint16_t part_read = 0;
+    do {
+        part_read = uart_read(esp32->uart, rx, sizeof(rx));
+        process_rx(esp32, rx, part_read);
+        read_in_tick += part_read;
+    } while(part_read > 0 && read_in_tick < ESP32_MAX_BUFFER_SIZE); 
 
-        if(read_in_tick > 0) {
-            esp32->last_uart_activity_ms = HAL_GetTick();
-            consume_ipd_messages(esp32);
-            consume_network_events(esp32);
-        }
+    if(read_in_tick > 0) {
+        esp32->response_buffer[esp32->response_length] = '\0';
+        esp32->last_uart_activity_ms = HAL_GetTick();
+        consume_network_events(esp32);
     }
+    
 
     uint32_t current_time = HAL_GetTick();
 
@@ -316,3 +365,11 @@ Esp32TaskStatus esp32_send_binary_async(Esp32 *esp32, uint8_t *payload, uint16_t
     return ESP32_TASK_STARTED;
 }
 
+void esp32_reset_rx(Esp32 *esp32)
+{
+    if(!esp32) return;
+
+    esp32->rx_mode = RX_TEXT;
+    esp32->ipd_length = 0;
+    esp32->ipd_remaining = 0;
+}

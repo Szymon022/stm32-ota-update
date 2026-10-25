@@ -18,6 +18,12 @@ typedef enum {
 } Esp32State;
 
 typedef enum {
+    RX_TEXT,
+    RX_IPD_LENGTH,
+    RX_IPD_DATA,
+} Esp32RxMode;
+
+typedef enum {
     ESP32_OK,
     ESP32_ERROR,
     ESP32_TIMEOUT,
@@ -62,6 +68,10 @@ typedef struct {
     uint16_t cip_send_length;
     uint16_t cip_total_send;
 
+    Esp32RxMode rx_mode;
+    uint16_t ipd_length;
+    uint16_t ipd_remaining;
+
     uint8_t response_buffer[ESP32_MAX_BUFFER_SIZE];
     uint16_t response_length;
 } Esp32;
@@ -98,5 +108,7 @@ Esp32TaskStatus esp32_send_at_command_async(Esp32 *esp32, uint8_t *command, uint
  *      - ESP32_TASK_REJECTED - if task not scheduled because params or esp32 state incorrect
  */
 Esp32TaskStatus esp32_send_binary_async(Esp32 *esp32, uint8_t *payload, uint16_t length, Esp32AtCallback callback, uint32_t timeout_ms);
+
+void esp32_reset_rx(Esp32 *esp32);
 
 #endif // ESP32_H
