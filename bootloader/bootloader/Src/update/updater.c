@@ -344,7 +344,7 @@ static void state_start_disconnecting(Updater *u)
 {
     if(!socket_is_connected(u->client)) {
         u->state = (u->error == UPDATER_ERROR_NONE) ? UPDATER_FINISHED : UPDATER_ERROR; 
-        updater_printf(u, "[UPDATER]: Update finished. is_success=%s\r\n", u->state == UPDATER_FINISHED);
+        updater_printf(u, "[UPDATER]: Update finished. is_success=%s\r\n", u->state == UPDATER_FINISHED ? "true" : "false");
         return;
     }
 
@@ -354,7 +354,7 @@ static void state_start_disconnecting(Updater *u)
             u->error = UPDATER_ERROR_LOGIC;
         }
         u->state = UPDATER_ERROR;
-        updater_printf(u, "[UPDATER]: Disconnect task rejected\r\n", u->state == UPDATER_FINISHED);
+        updater_printf(u, "[UPDATER]: Disconnect task rejected. is_success=%s\r\n", u->state == UPDATER_FINISHED ? "true" : "false");
     } else if(status == SOCKET_TASK_STARTED) {
         updater_printf(u, "[UPDATER]: started disconnecting\r\n");
         u->state = UPDATER_DISCONNECTING;
