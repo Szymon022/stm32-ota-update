@@ -49,16 +49,17 @@ bool parse_fw_version_info(uint8_t *buffer, uint16_t length, FwVersionInfo *fw_i
     return true; 
 }
 
-bool parse_fw_chunk(uint8_t *buffer, uint16_t length, uint8_t *chunk_bytes, uint16_t *chunk_length)
+bool parse_fw_chunk(uint8_t *buffer, uint16_t length, uint16_t max_length, uint8_t *chunk_bytes, uint16_t *chunk_length)
 {
-    if(!buffer || length < 4) return false;
+    if(!buffer || length < 4 || (chunk_bytes && max_length == 0)) return false;
 
     if(buffer[0] != UPDATE_CMD_GET_FW_CHUNK) return false;
     if(buffer[1] != UPDATE_CODE_OK) return false;
 
-    uint16_t payload_length = *(uint16_t *)(buffer + 2);
-    
+    uint16_t payload_length = (uint16_t)buffer[2] | ((uint16_t)buffer[3] << 8);
+ 
     if(length < payload_length + 4) return false;
+    if(payload_length > max_length) return false;
 
     uint8_t *fw_start = buffer + 4;
     if(chunk_bytes) {

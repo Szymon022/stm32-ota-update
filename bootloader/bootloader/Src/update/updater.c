@@ -392,7 +392,7 @@ static void on_data_received(SocketStatus status, uint8_t *data, uint16_t length
             u->state = UPDATER_START_SEND_GET_FW_CHUNK;
             return;
         }
-        if(!parse_fw_chunk(data, length, u->fw_chunk, &u->fw_chunk_length)) {
+        if(!parse_fw_chunk(data, length, sizeof(u->fw_chunk), u->fw_chunk, &u->fw_chunk_length)) {
             updater_printf(u, "[UPDATER]: Failed to parse fw_chunk response. Aborting update.\r\n");
             updater_abort(u, UPDATER_ERROR_NETWORK);
             return;
