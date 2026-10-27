@@ -107,7 +107,8 @@ Src/sysmem.c \
 Src/system_stm32f4xx.c \
 Src/protocol/framer.c \
 Src/flash/props.c \
-Src/update/updater.c
+Src/update/updater.c \
+Src/update/update_request.c
 
 
 CXX_SOURCES = \

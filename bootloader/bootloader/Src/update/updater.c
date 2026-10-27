@@ -4,10 +4,85 @@
 #include "socket_client.h"
 #include "secrets.h"
 #include "stm32f4xx_hal.h"
+#include <stdarg.h>
+#include <stdio.h>
+#include "uart.h"
 #include "update/update_request.h"
+
+static char logger_buffer[1024];
+
+static void updater_printf(Updater *u, char *str, ...)
+{
+    if(!u->logger) return;
+
+    va_list ap;
+    va_start(ap, str);
+
+    uint16_t length = vsnprintf(logger_buffer, sizeof(logger_buffer), str, ap);
+    uart_write(u->logger, (uint8_t *)logger_buffer, length);
+
+    va_end(ap);
+}
+
+#define CASE_STR(x) case x: return #x
+
+static const char *updater_state_to_str(UpdaterState state)
+{
+    switch (state) {
+        CASE_STR(UPDATER_IDLE);
+
+        CASE_STR(UPDATER_START_CONNECTING);
+        CASE_STR(UPDATER_CONNECTING);
+
+        CASE_STR(UPDATER_START_SEND_GET_FW_VERSION);
+        CASE_STR(UPDATER_SENDING_GET_FW_VERSION);
+        CASE_STR(UPDATER_WAIT_FOR_FW_VERSION_RESPONSE);
+
+        CASE_STR(UPDATER_VERIFY_FW_VERSION);
+
+        CASE_STR(UPDATER_ERASE_STAGING);
+
+        CASE_STR(UPDATER_START_SEND_GET_FW_CHUNK);
+        CASE_STR(UPDATER_SENDING_GET_FW_CHUNK);
+        CASE_STR(UPDATER_WAIT_FOR_FW_CHUNK);
+
+        CASE_STR(UPDATER_SAVE_CHUNK);
+        CASE_STR(UPDATER_CPY_STAGING_TO_APP);
+        CASE_STR(UPDATER_UPDATE_METADATA);
+
+        CASE_STR(UPDATER_START_DISCONNECTING);
+        CASE_STR(UPDATER_DISCONNECTING);
+
+        CASE_STR(UPDATER_FINISHED);
+        CASE_STR(UPDATER_ERROR);
+
+        case __updater_state_count:
+        default:
+            return "UPDATER_UNKNOWN";
+    }
+}
+
+static const char *updater_error_to_str(UpdaterError error)
+{
+    switch(error) {
+        CASE_STR(UPDATER_ERROR_NONE);
+        CASE_STR(UPDATER_ERROR_NETWORK);
+        CASE_STR(UPDATER_ERROR_LOGIC);
+        CASE_STR(UPDATER_ERROR_IMAGE_TOO_LARGE);
+        CASE_STR(UPDATER_ERROR_IMAGE_0_SIZE);
+        CASE_STR(UPDATER_ERROR_APP_SECTOR_CORRUPTED);
+        CASE_STR(UPDATER_ERROR_FLASH);
+        default:
+            return "UPDATER_UNKNOWN";
+    }
+}
 
 static void updater_abort(Updater *u, UpdaterError error)
 {
+    updater_printf(u, "[UPDATER]: updater_abort() on error=%s. current_state=%s, is_connected=%s\r\n", 
+            updater_error_to_str(error), 
+            updater_state_to_str(u->state), 
+            socket_is_connected(u->client) ? "true" : "false");
     HAL_FLASH_Lock();
     u->error = error;
 
@@ -27,8 +102,10 @@ static void state_start_connecting(Updater *u)
 {
     SocketTaskStatus status = socket_connect(u->client, OTA_SERVER_IP, OTA_SERVER_PORT);
     if(status == SOCKET_TASK_REJECTED) {
+        updater_printf(u, "[UPDATER]: socket_connect task rejected\r\n");
         updater_abort(u, UPDATER_ERROR_LOGIC);
     } else if(status == SOCKET_TASK_STARTED) {
+        updater_printf(u, "[UPDATER]: socket_connect task started\r\n");
         u->state = UPDATER_CONNECTING;
     }
 }
@@ -42,6 +119,7 @@ static void on_get_fw_version_send(SocketStatus status, void *context)
         u->state = UPDATER_WAIT_FOR_FW_VERSION_RESPONSE;
     } else {
         if(u->retries >= UPDATER_MAX_NET_RETRIES) {
+            updater_printf(u, "[UPDATER]: exceeded UPDATER_MAX_NET_RETRIES. Aborting update.\r\n");
             updater_abort(u, UPDATER_ERROR_NETWORK);
             return;
         }        
@@ -69,24 +147,30 @@ static void state_start_get_fw_version(Updater *u)
 static void state_verify_fw_version(Updater *u)
 {
     if(u->fw_version_info.total_size == 0) {
+        updater_printf(u, "[UPDATER]: Received total_size == 0. Aborting update.\r\n");
         updater_abort(u, UPDATER_ERROR_IMAGE_0_SIZE);
         return;
     }
 
     if(u->fw_version_info.total_size > FLASH_STAGING_LEN || u->fw_version_info.total_size > FLASH_APP_LEN) {
+        updater_printf(u, "[UPDATER]: Firmware image too large (FLASH_STAGING_LEN=%d, FLASH_APP_LEN=%d. Received=%d). Aborting update.\r\n",
+                FLASH_STAGING_LEN, FLASH_APP_LEN, u->fw_version_info.total_size);
         updater_abort(u, UPDATER_ERROR_IMAGE_TOO_LARGE);
         return;
     } 
 
     Properties props;
     if(!get_props(&props)) {
+        updater_printf(u, "[UPDATER]: Failed to read props. Aborting update.\r\n");
         updater_abort(u, UPDATER_ERROR_FLASH);
         return;
     }
     
     if(props.fw_version < u->fw_version_info.version) {
+        updater_printf(u, "[UPDATER]: Needs update. Erasing staging\r\n");
         u->state = UPDATER_ERASE_STAGING;
     } else {
+        updater_printf(u, "[UPDATER]: Update not needed. Aborting update\r\n");
         u->state = UPDATER_START_DISCONNECTING;
     }
 }
@@ -94,6 +178,7 @@ static void state_verify_fw_version(Updater *u)
 static void state_erase_staging(Updater *u)
 {
     if(HAL_FLASH_Unlock() != HAL_OK) {
+        updater_printf(u, "[UPDATER]: Failed to unlock flash\r\n");
         updater_abort(u, UPDATER_ERROR_FLASH);
         return;
     }
@@ -106,10 +191,12 @@ static void state_erase_staging(Updater *u)
 
     uint32_t sector_error = 0;
     if(HAL_FLASHEx_Erase(&erase, &sector_error) != HAL_OK) {
+        updater_printf(u, "[UPDATER]: Failed to erase staging\r\n");
         updater_abort(u, UPDATER_ERROR_FLASH);
         return;
     }
     HAL_FLASH_Lock();
+    updater_printf(u, "[UPDATER]: Erased staging\r\n");
     u->state = UPDATER_START_SEND_GET_FW_CHUNK;
 }
 
@@ -118,10 +205,13 @@ static void on_get_fw_chunk_send(SocketStatus status, void *context)
     if(!context) return;
     Updater *u = context;
 
+    updater_printf(u, "[UPDATER]: send get_fw_chunk_request\r\n");
+
     if(status == SOCKET_STATUS_OK) {
         u->state = UPDATER_WAIT_FOR_FW_CHUNK;
     } else {
         if(u->retries >= UPDATER_MAX_NET_RETRIES) {
+            updater_printf(u, "[UPDATER]: Exceeded UPDATER_MAX_NET_RETRIES in on_get_fw_chunk_send. Aborting update.\r\n");
             updater_abort(u, UPDATER_ERROR_NETWORK);
             return;
         }
@@ -151,6 +241,7 @@ static void state_start_get_fw_chunk(Updater *u)
 static void state_save_chunk(Updater *u)
 {
     if(HAL_FLASH_Unlock() != HAL_OK) {
+        updater_printf(u, "[UPDATER]: Failed to unlock flash\r\n");
         updater_abort(u, UPDATER_ERROR_FLASH);
         return;
     }
@@ -172,6 +263,7 @@ static void state_save_chunk(Updater *u)
             u->state = UPDATER_CPY_STAGING_TO_APP;
         }
     } else {
+        updater_printf(u, "[UPDATER]: Failed to save chunk. Aborting update.\r\n");
         updater_abort(u, UPDATER_ERROR_FLASH);
         return;
     }
@@ -182,11 +274,13 @@ static void state_save_chunk(Updater *u)
 static void state_cpy_staging_to_app(Updater *u)
 {
     if(u->fw_bytes_received != u->fw_version_info.total_size) {
+        updater_printf(u, "[UPDATER]: Received != expected fw size\r\n");
         updater_abort(u, UPDATER_ERROR_LOGIC);
         return;
     }
 
     if(HAL_FLASH_Unlock() != HAL_OK) {
+        updater_printf(u, "[UPDATER]: Failed to unlock flash. Aborting update.\r\n");
         updater_abort(u, UPDATER_ERROR_FLASH);
         return;
     }
@@ -199,6 +293,7 @@ static void state_cpy_staging_to_app(Updater *u)
 
     uint32_t sector_error;
     if(HAL_FLASHEx_Erase(&erase, &sector_error) != HAL_OK) {
+        updater_printf(u, "[UPDATER]: Failed to erase app sector. Aborting update.\r\n");
         updater_abort(u, UPDATER_ERROR_APP_SECTOR_CORRUPTED);
         return;
     }
@@ -213,8 +308,10 @@ static void state_cpy_staging_to_app(Updater *u)
     }
 
     if(success) {
+        updater_printf(u, "[UPDATER]: Copied staging to app.\r\n");
         u->state = UPDATER_UPDATE_METADATA;
     } else {
+        updater_printf(u, "[UPDATER]: Failed to copy stg to app. Aborting update.\r\n");
         updater_abort(u, UPDATER_ERROR_APP_SECTOR_CORRUPTED);
         return;
     }
@@ -225,6 +322,7 @@ static void state_update_metadata(Updater *u)
 {
     Properties props;
     if(!get_props(&props)) {
+        updater_printf(u, "[UPDATER]: Failed to get props. Aborting update.\r\n");
         updater_abort(u, UPDATER_ERROR_APP_SECTOR_CORRUPTED);
         return;
     }
@@ -233,9 +331,11 @@ static void state_update_metadata(Updater *u)
     props.fw_length = u->fw_version_info.total_size;
 
     if(!save_props(&props)) {
+        updater_printf(u, "[UPDATER]: Failed to save props. Aborting update.\r\n");
         updater_abort(u, UPDATER_ERROR_APP_SECTOR_CORRUPTED);
         return;
     }
+    updater_printf(u, "[UPDATER]: Saved props fw_version=%d, fw_length=%d\r\n", props.fw_version, props.fw_length);
 
     u->state = UPDATER_START_DISCONNECTING;
 }
@@ -244,6 +344,7 @@ static void state_start_disconnecting(Updater *u)
 {
     if(!socket_is_connected(u->client)) {
         u->state = (u->error == UPDATER_ERROR_NONE) ? UPDATER_FINISHED : UPDATER_ERROR; 
+        updater_printf(u, "[UPDATER]: Update finished. is_success=%s\r\n", u->state == UPDATER_FINISHED);
         return;
     }
 
@@ -253,7 +354,9 @@ static void state_start_disconnecting(Updater *u)
             u->error = UPDATER_ERROR_LOGIC;
         }
         u->state = UPDATER_ERROR;
+        updater_printf(u, "[UPDATER]: Disconnect task rejected\r\n", u->state == UPDATER_FINISHED);
     } else if(status == SOCKET_TASK_STARTED) {
+        updater_printf(u, "[UPDATER]: started disconnecting\r\n");
         u->state = UPDATER_DISCONNECTING;
     }
 }
@@ -264,6 +367,7 @@ static void on_data_received(SocketStatus status, uint8_t *data, uint16_t length
     Updater *u = context;
 
     if(status != SOCKET_STATUS_OK && u->retries >= UPDATER_MAX_NET_RETRIES) {
+        updater_printf(u, "[UPDATER]: exceeded UPDATER_MAX_NET_RETRIES in on_data_received. Aborting update.\r\n");
         updater_abort(u, UPDATER_ERROR_NETWORK);
         return;
     }
@@ -275,9 +379,11 @@ static void on_data_received(SocketStatus status, uint8_t *data, uint16_t length
             return;
         }
         if(!parse_fw_version_info(data, length, &u->fw_version_info)) {
+            updater_printf(u, "[UPDATER]: Failed to parse fw_version_info response. Aborting update.\r\n");
             updater_abort(u, UPDATER_ERROR_NETWORK);
             return;
         }
+        updater_printf(u, "[UPDATER]: Received fw_version_info\r\n");
         u->retries = 0;
         u->state = UPDATER_VERIFY_FW_VERSION;
     } else if(u->state == UPDATER_WAIT_FOR_FW_CHUNK) {
@@ -287,16 +393,26 @@ static void on_data_received(SocketStatus status, uint8_t *data, uint16_t length
             return;
         }
         if(!parse_fw_chunk(data, length, u->fw_chunk, &u->fw_chunk_length)) {
+            updater_printf(u, "[UPDATER]: Failed to parse fw_chunk response. Aborting update.\r\n");
             updater_abort(u, UPDATER_ERROR_NETWORK);
             return;
         }
         if(u->fw_chunk_length == 0 || u->fw_bytes_received + u->fw_chunk_length > u->fw_version_info.total_size) {
+            if(u->fw_chunk_length == 0) {
+                updater_printf(u, "[UPDATER]: Chunk length was 0. Aborting update.\r\n");
+            } else if(u->fw_bytes_received + u->fw_chunk_length > u->fw_version_info.total_size) {
+                updater_printf(u, "[UPDATER]: Received more bytes than we expected. Aborting update.\r\n");
+            }
             updater_abort(u, UPDATER_ERROR_NETWORK);
             return;
         }
+        uint32_t received = u->fw_bytes_received + u->fw_chunk_length;
+        uint8_t received_percent = (received / (float)u->fw_version_info.total_size ) * 100;
+        updater_printf(u, "[UPDATER]: Received %d/%d bytes [%d%%].\r\n", received, u->fw_version_info.total_size, received_percent);
         u->retries = 0;
         u->state = UPDATER_SAVE_CHUNK;
     } else {
+        updater_printf(u, "[UPDATER]: Received unknown response type. Aborting update.\r\n");
         updater_abort(u, UPDATER_ERROR_NETWORK);
     }
 }
@@ -307,15 +423,20 @@ static void on_connection_status_change(bool is_connected, void *context)
     Updater *u = context;
 
     if(is_connected && u->state == UPDATER_CONNECTING) {
+        updater_printf(u, "[UPDATER]: connected to ota server\r\n");
         u->state = UPDATER_START_SEND_GET_FW_VERSION;
     } else if(!is_connected) {
         if(u->state == UPDATER_START_DISCONNECTING || u->state == UPDATER_DISCONNECTING) {
             u->state = (u->error == UPDATER_ERROR_NONE) ? UPDATER_FINISHED : UPDATER_ERROR;
+            updater_printf(u, "[UPDATER]: Disconnected, but update finished. is_success=%s\r\n", u->state == UPDATER_FINISHED);
         } else if(u->state == UPDATER_SAVE_CHUNK && (u->fw_bytes_received + u->fw_chunk_length == u->fw_version_info.total_size)) { 
             // at this point server send last chunk and we have full firmware
+            updater_printf(u, "[UPDATER]: Disconnected, but received all bytes\r\n");
         } else if(u->state == UPDATER_UPDATE_METADATA || u->state == UPDATER_CPY_STAGING_TO_APP) {
             // at this point all bytes are fetched and no network is not a problem
+            updater_printf(u, "[UPDATER]: Disconnected, but received all bytes and copying bytes\r\n");
         } else if(u->state != UPDATER_IDLE && u->state != UPDATER_ERROR && u->state != UPDATER_FINISHED) {
+            updater_printf(u, "[UPDATER]: Not all bytes received. Aborting update.\r\n");
             updater_abort(u, UPDATER_ERROR_NETWORK);
         }
     }
@@ -351,12 +472,13 @@ static UpdaterStateHandler handlers[] = {
     [UPDATER_ERROR] = state_wait
 };
 
-bool updater_init(Updater *updater, SocketClient *client)
+bool updater_init(Updater *updater, SocketClient *client, Uart *logger)
 {
     if(!updater || !client) return false;
 
     memset(updater, 0, sizeof(Updater));
 
+    updater->logger = logger;
     updater->client = client;
     updater->client->context = updater;
     updater->client->data_callback = on_data_received;

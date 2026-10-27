@@ -10,17 +10,26 @@ uint8_t get_version_request(uint8_t *buffer, uint16_t max_length)
     return 1;
 }
 
-uint8_t get_fw_chunk_request(uint32_t chunk_offset, uint8_t chunk_length, uint8_t *buffer, uint16_t max_length)
+uint8_t get_fw_chunk_request(uint32_t chunk_offset, uint16_t chunk_length, uint8_t *buffer, uint16_t max_length)
 {
     if(!buffer || max_length < 0) return 0;
 
     buffer[0] = UPDATE_CMD_GET_FW_CHUNK;
-    buffer[1] = (chunk_offset >> 24) & 0xFF;
-    buffer[2] = (chunk_offset >> 16) & 0xFF;
-    buffer[3] = (chunk_offset >> 8) & 0xFF;
-    buffer[4] = (chunk_offset) & 0xFF;
-    buffer[5] = chunk_length;
-    return 6;
+    buffer[1] = chunk_offset & 0xFF;
+    buffer[2] = (chunk_offset >> 8) & 0xFF;
+    buffer[3] = (chunk_offset >> 16) & 0xFF;
+    buffer[4] = (chunk_offset >> 24) & 0xFF;
+    buffer[5] = chunk_length & 0xFF;
+    buffer[6] = (chunk_length >> 8) & 0xFF;
+    return 7;
+}
+
+static uint32_t read_uint32_t_le(uint8_t *bytes)
+{
+    return (uint32_t)(bytes[0]) |
+        (uint32_t)(bytes[1] << 8) |
+        (uint32_t)(bytes[2] << 16) |
+        (uint32_t)(bytes[3] << 24);
 }
 
 bool parse_fw_version_info(uint8_t *buffer, uint16_t length, FwVersionInfo *fw_info)
@@ -30,10 +39,11 @@ bool parse_fw_version_info(uint8_t *buffer, uint16_t length, FwVersionInfo *fw_i
     if(buffer[0] != UPDATE_CMD_GET_FW_VERSION) return false;
     if(buffer[1] != UPDATE_CODE_OK) return false;
 
-    uint32_t *b = (uint32_t *)(buffer + 2);
+    uint32_t version = read_uint32_t_le(buffer + 2);
+    uint32_t total_size = read_uint32_t_le(buffer + 6);
     if(fw_info) {
-        fw_info->version = b[0];
-        fw_info->total_size = b[1];
+        fw_info->version = version;
+        fw_info->total_size = total_size;
     }
 
     return true; 
@@ -56,5 +66,14 @@ bool parse_fw_chunk(uint8_t *buffer, uint16_t length, uint8_t *chunk_bytes, uint
     }
     if(chunk_length) *chunk_length = payload_length;
 
+    return true;
+}
+
+bool parse_error(uint8_t *buffer, uint16_t length, UpdateCmd *cmd, UpdateStatusCode *status)
+{
+    if(!buffer || length < 2) return false;
+
+    if(cmd) *cmd = buffer[0];
+    if(status) *status = buffer[1];
     return true;
 }

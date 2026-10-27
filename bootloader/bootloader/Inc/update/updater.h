@@ -48,6 +48,7 @@ typedef enum {
 
 typedef struct {
     SocketClient *client;
+    Uart *logger;
     UpdaterState state;
     UpdaterError error;
 
@@ -56,14 +57,14 @@ typedef struct {
     uint8_t retries;
     uint32_t fw_bytes_received;
 
-    uint8_t fw_chunk[256];
+    uint8_t fw_chunk[1024];
     uint16_t fw_chunk_length;
 
     uint8_t request_buffer[64];
     uint16_t request_length;
 } Updater;
 
-bool updater_init(Updater *updater, SocketClient *client);
+bool updater_init(Updater *updater, SocketClient *client, Uart *logger);
 void updater_tick(Updater *u);
 
 void updater_start_update(Updater *u);
