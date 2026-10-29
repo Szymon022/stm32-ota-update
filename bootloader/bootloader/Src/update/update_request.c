@@ -27,23 +27,25 @@ uint8_t get_fw_chunk_request(uint32_t chunk_offset, uint16_t chunk_length, uint8
 static uint32_t read_uint32_t_le(uint8_t *bytes)
 {
     return (uint32_t)(bytes[0]) |
-        (uint32_t)(bytes[1] << 8) |
-        (uint32_t)(bytes[2] << 16) |
-        (uint32_t)(bytes[3] << 24);
+        (uint32_t)((uint32_t)bytes[1] << 8) |
+        (uint32_t)((uint32_t)bytes[2] << 16) |
+        (uint32_t)((uint32_t)bytes[3] << 24);
 }
 
 bool parse_fw_version_info(uint8_t *buffer, uint16_t length, FwVersionInfo *fw_info)
 {
-    if(!buffer || length < 10) return false;
+    if(!buffer || length < 14) return false;
 
     if(buffer[0] != UPDATE_CMD_GET_FW_VERSION) return false;
     if(buffer[1] != UPDATE_CODE_OK) return false;
 
     uint32_t version = read_uint32_t_le(buffer + 2);
     uint32_t total_size = read_uint32_t_le(buffer + 6);
+    uint32_t crc32 = read_uint32_t_le(buffer + 10);
     if(fw_info) {
         fw_info->version = version;
         fw_info->total_size = total_size;
+        fw_info->crc32 = crc32;
     }
 
     return true; 

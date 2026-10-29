@@ -1,4 +1,5 @@
 #include "update/updater.h"
+#include "crc.h"
 #include "flash.h"
 #include "props.h"
 #include "socket_client.h"
@@ -9,6 +10,7 @@
 #include "uart.h"
 #include "update/update_request.h"
 
+#define UPDATER_MAX_COPY_RETRIES 3
 static char logger_buffer[1024];
 
 static void updater_printf(Updater *u, char *str, ...)
@@ -260,7 +262,7 @@ static void state_save_chunk(Updater *u)
         if(u->fw_bytes_received < u->fw_version_info.total_size) {
             u->state = UPDATER_START_SEND_GET_FW_CHUNK;
         } else {
-            u->state = UPDATER_CPY_STAGING_TO_APP;
+            u->state = UPDATER_VERIFY_STAGING;
         }
     } else {
         updater_printf(u, "[UPDATER]: Failed to save chunk. Aborting update.\r\n");
@@ -269,6 +271,20 @@ static void state_save_chunk(Updater *u)
     }
 
     HAL_FLASH_Lock();
+}
+
+static void state_verify_staging(Updater *u)
+{
+    uint32_t expected_crc = u->fw_version_info.crc32;
+
+    uint8_t *staging = (uint8_t *)FLASH_STAGING_ADDR;
+    uint32_t staging_crc = crc32_calc(staging, u->fw_version_info.total_size);
+    if(staging_crc != expected_crc) {
+        updater_printf(u, "[UPDATER]: Staging crc check failed.\r\n");
+        updater_abort(u, UPDATER_ERROR_FLASH);
+    } else {
+        u->state = UPDATER_CPY_STAGING_TO_APP;
+    }
 }
 
 static void state_cpy_staging_to_app(Updater *u)
@@ -309,7 +325,7 @@ static void state_cpy_staging_to_app(Updater *u)
 
     if(success) {
         updater_printf(u, "[UPDATER]: Copied staging to app.\r\n");
-        u->state = UPDATER_UPDATE_METADATA;
+        u->state = UPDATER_VERIFY_APP;
     } else {
         updater_printf(u, "[UPDATER]: Failed to copy stg to app. Aborting update.\r\n");
         updater_abort(u, UPDATER_ERROR_APP_SECTOR_CORRUPTED);
@@ -318,6 +334,25 @@ static void state_cpy_staging_to_app(Updater *u)
     HAL_FLASH_Lock();
 }
 
+static void state_verify_app(Updater *u)
+{
+    uint32_t app_crc = crc32_calc((uint8_t *)FLASH_APP_ADDR, u->fw_version_info.total_size);
+    if(app_crc == u->fw_version_info.crc32) {
+        u->copy_retries = 0;
+        u->state = UPDATER_UPDATE_METADATA;
+        return;
+    }
+
+    updater_printf(u, "[UPDATER]: App crc mismatch: expected=%08lX got=%08lX (attempt %d)\r\n",
+                   u->fw_version_info.crc32, app_crc, u->copy_retries + 1);
+
+    if(u->copy_retries < UPDATER_MAX_COPY_RETRIES) {
+        u->copy_retries++;
+        u->state = UPDATER_CPY_STAGING_TO_APP;
+    } else {
+        updater_abort(u, UPDATER_ERROR_APP_SECTOR_CORRUPTED);
+    }
+}
 static void state_update_metadata(Updater *u)
 {
     Properties props;
@@ -417,6 +452,21 @@ static void on_data_received(SocketStatus status, uint8_t *data, uint16_t length
     }
 }
 
+static bool download_complete_state(const Updater *u)
+{
+    switch (u->state) {
+        case UPDATER_VERIFY_STAGING:
+        case UPDATER_CPY_STAGING_TO_APP:
+        case UPDATER_VERIFY_APP:
+        case UPDATER_UPDATE_METADATA:
+            return true;
+        case UPDATER_SAVE_CHUNK:
+            return u->fw_bytes_received + u->fw_chunk_length == u->fw_version_info.total_size;
+        default:
+            return false;
+    }
+}
+
 static void on_connection_status_change(bool is_connected, void *context)
 {
     if(!context) return;
@@ -428,13 +478,9 @@ static void on_connection_status_change(bool is_connected, void *context)
     } else if(!is_connected) {
         if(u->state == UPDATER_START_DISCONNECTING || u->state == UPDATER_DISCONNECTING) {
             u->state = (u->error == UPDATER_ERROR_NONE) ? UPDATER_FINISHED : UPDATER_ERROR;
-            updater_printf(u, "[UPDATER]: Disconnected, but update finished. is_success=%s\r\n", u->state == UPDATER_FINISHED);
-        } else if(u->state == UPDATER_SAVE_CHUNK && (u->fw_bytes_received + u->fw_chunk_length == u->fw_version_info.total_size)) { 
-            // at this point server send last chunk and we have full firmware
-            updater_printf(u, "[UPDATER]: Disconnected, but received all bytes\r\n");
-        } else if(u->state == UPDATER_UPDATE_METADATA || u->state == UPDATER_CPY_STAGING_TO_APP) {
-            // at this point all bytes are fetched and no network is not a problem
-            updater_printf(u, "[UPDATER]: Disconnected, but received all bytes and copying bytes\r\n");
+            updater_printf(u, "[UPDATER]: Disconnected, but update finished. is_success=%s\r\n", u->state == UPDATER_FINISHED ? "true" : "false");
+        } else if(download_complete_state(u)) {
+            updater_printf(u, "[UPDATER]: Disconnected, but all bytes received. Continuing.\r\n");
         } else if(u->state != UPDATER_IDLE && u->state != UPDATER_ERROR && u->state != UPDATER_FINISHED) {
             updater_printf(u, "[UPDATER]: Not all bytes received. Aborting update.\r\n");
             updater_abort(u, UPDATER_ERROR_NETWORK);
@@ -463,7 +509,9 @@ static UpdaterStateHandler handlers[] = {
     [UPDATER_WAIT_FOR_FW_CHUNK] = state_wait,
 
     [UPDATER_SAVE_CHUNK] = state_save_chunk,
+    [UPDATER_VERIFY_STAGING] = state_verify_staging,
     [UPDATER_CPY_STAGING_TO_APP] = state_cpy_staging_to_app,
+    [UPDATER_VERIFY_APP] = state_verify_app,
     [UPDATER_UPDATE_METADATA] = state_update_metadata,
 
     [UPDATER_START_DISCONNECTING] = state_start_disconnecting,
@@ -505,5 +553,6 @@ void updater_start_update(Updater *u)
     u->state = UPDATER_START_CONNECTING;
     u->fw_bytes_received = 0;
     u->retries = 0;
+    u->copy_retries = 0;
 }
 

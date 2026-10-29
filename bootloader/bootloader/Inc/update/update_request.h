@@ -18,6 +18,7 @@ typedef enum {
 typedef struct {
     uint32_t version;
     uint32_t total_size;
+    uint32_t crc32;
 } FwVersionInfo;
 
 uint8_t get_version_request(uint8_t *buffer, uint16_t max_length);

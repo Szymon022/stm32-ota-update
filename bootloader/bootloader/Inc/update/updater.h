@@ -25,7 +25,9 @@ typedef enum {
     UPDATER_WAIT_FOR_FW_CHUNK,
 
     UPDATER_SAVE_CHUNK,
+    UPDATER_VERIFY_STAGING,
     UPDATER_CPY_STAGING_TO_APP,
+    UPDATER_VERIFY_APP,
     UPDATER_UPDATE_METADATA,
 
     UPDATER_START_DISCONNECTING,
@@ -51,6 +53,8 @@ typedef struct {
     Uart *logger;
     UpdaterState state;
     UpdaterError error;
+
+    uint8_t copy_retries;
 
     FwVersionInfo fw_version_info;
 
