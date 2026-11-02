@@ -10,8 +10,13 @@ bool get_props(Properties *props)
     if(!props) return false;
 
     Properties *flash_props = (Properties *)FLASH_PROPS_ADDR;
-
     memcpy(props, flash_props, sizeof(Properties));
+
+    if(props->magic != PROPS_MAGIC) {
+        memset(props, 0, sizeof(Properties));
+    } else if(props->app_valid != 1) {
+        props->app_valid = 0;
+    }
     return true;
 }
 

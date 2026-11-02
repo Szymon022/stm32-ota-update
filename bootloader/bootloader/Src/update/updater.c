@@ -22,6 +22,9 @@ static void updater_printf(Updater *u, char *str, ...)
     va_start(ap, str);
 
     uint16_t length = vsnprintf(logger_buffer, sizeof(logger_buffer), str, ap);
+    if(length > sizeof(logger_buffer) - 1) {
+        length = sizeof(logger_buffer) - 1;
+    }
     uart_write(u->logger, (uint8_t *)logger_buffer, length);
 
     va_end(ap);
@@ -50,7 +53,9 @@ static const char *updater_state_to_str(UpdaterState state)
         CASE_STR(UPDATER_WAIT_FOR_FW_CHUNK);
 
         CASE_STR(UPDATER_SAVE_CHUNK);
+        CASE_STR(UPDATER_VERIFY_STAGING);
         CASE_STR(UPDATER_CPY_STAGING_TO_APP);
+        CASE_STR(UPDATER_VERIFY_APP);
         CASE_STR(UPDATER_UPDATE_METADATA);
 
         CASE_STR(UPDATER_START_DISCONNECTING);
@@ -73,6 +78,7 @@ static const char *updater_error_to_str(UpdaterError error)
         CASE_STR(UPDATER_ERROR_LOGIC);
         CASE_STR(UPDATER_ERROR_IMAGE_TOO_LARGE);
         CASE_STR(UPDATER_ERROR_IMAGE_0_SIZE);
+        CASE_STR(UPDATER_ERROR_IMAGE_CORRUPTED);
         CASE_STR(UPDATER_ERROR_APP_SECTOR_CORRUPTED);
         CASE_STR(UPDATER_ERROR_FLASH);
         default:
@@ -169,7 +175,7 @@ static void state_verify_fw_version(Updater *u)
         return;
     }
     
-    if(props.fw_version < u->fw_version_info.version) {
+    if(!props.app_valid || props.fw_version < u->fw_version_info.version) {
         updater_printf(u, "[UPDATER]: Needs update. Erasing staging\r\n");
         u->state = UPDATER_ERASE_STAGING;
     } else {
@@ -208,9 +214,8 @@ static void on_get_fw_chunk_send(SocketStatus status, void *context)
     if(!context) return;
     Updater *u = context;
 
-    updater_printf(u, "[UPDATER]: send get_fw_chunk_request\r\n");
-
     if(status == SOCKET_STATUS_OK) {
+        updater_printf(u, "[UPDATER]: send get_fw_chunk_request\r\n");
         u->state = UPDATER_WAIT_FOR_FW_CHUNK;
     } else {
         if(u->retries >= UPDATER_MAX_NET_RETRIES) {
@@ -286,12 +291,14 @@ static void state_verify_staging(Updater *u)
         return;
     } 
 
-    if(u->verify_retries < UPDATER_MAX_VERIFY_RETRIES) {
+    if(u->verify_retries < UPDATER_MAX_VERIFY_RETRIES && socket_is_connected(u->client)) {
         u->verify_retries++;
+        u->fw_bytes_received = 0;
+        u->fw_chunk_length = 0;
         u->state = UPDATER_ERASE_STAGING;
     } else {
         updater_printf(u, "[UPDATER]: Staging crc check failed. Exceeded verify retries.\r\n");
-        updater_abort(u, UPDATER_ERROR_FLASH);
+        updater_abort(u, UPDATER_ERROR_IMAGE_CORRUPTED);
     }
 }
 
@@ -301,6 +308,22 @@ static void state_cpy_staging_to_app(Updater *u)
         updater_printf(u, "[UPDATER]: Received != expected fw size\r\n");
         updater_abort(u, UPDATER_ERROR_LOGIC);
         return;
+    }
+
+    Properties props;
+    if(!get_props(&props)) {
+        updater_printf(u, "[UPDATER]: Failed to get props.\r\n");
+        updater_abort(u, UPDATER_ERROR_FLASH);
+        return;
+    }
+
+    if(props.app_valid) {
+        props.app_valid = false;
+        if(!save_props(&props)) {
+            updater_printf(u, "[UPDATER]: Failed to invalidate app.\r\n");
+            updater_abort(u, UPDATER_ERROR_FLASH);
+            return;
+        }
     }
 
     if(HAL_FLASH_Unlock() != HAL_OK) {
@@ -353,7 +376,7 @@ static void state_verify_app(Updater *u)
     }
 
     updater_printf(u, "[UPDATER]: App crc mismatch: expected=%08lX got=%08lX (attempt %d)\r\n",
-                   u->fw_version_info.crc32, app_crc, u->copy_retries + 1);
+                   (unsigned long)u->fw_version_info.crc32, (unsigned long)app_crc, u->copy_retries + 1);
 
     if(u->copy_retries < UPDATER_MAX_COPY_RETRIES) {
         u->copy_retries++;
@@ -368,16 +391,18 @@ static void state_update_metadata(Updater *u)
     Properties props;
     if(!get_props(&props)) {
         updater_printf(u, "[UPDATER]: Failed to get props. Aborting update.\r\n");
-        updater_abort(u, UPDATER_ERROR_APP_SECTOR_CORRUPTED);
+        updater_abort(u, UPDATER_ERROR_FLASH);
         return;
     }
 
     props.fw_version = u->fw_version_info.version;
     props.fw_length = u->fw_version_info.total_size;
+    props.fw_crc = u->fw_version_info.crc32;
+    props.app_valid = 1;
 
     if(!save_props(&props)) {
         updater_printf(u, "[UPDATER]: Failed to save props. Aborting update.\r\n");
-        updater_abort(u, UPDATER_ERROR_APP_SECTOR_CORRUPTED);
+        updater_abort(u, UPDATER_ERROR_FLASH);
         return;
     }
     updater_printf(u, "[UPDATER]: Saved props fw_version=%d, fw_length=%d\r\n", props.fw_version, props.fw_length);
@@ -562,6 +587,7 @@ void updater_start_update(Updater *u)
     u->error = UPDATER_ERROR_NONE;
     u->state = UPDATER_START_CONNECTING;
     u->fw_bytes_received = 0;
+    u->fw_chunk_length = 0;
     u->retries = 0;
     u->copy_retries = 0;
     u->verify_retries = 0;
