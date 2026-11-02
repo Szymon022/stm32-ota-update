@@ -12,6 +12,7 @@
 
 #define UPDATER_MAX_COPY_RETRIES 3
 #define UPDATER_MAX_VERIFY_RETRIES 3
+#define UPDATER_MAX_REQUEST_WAIT_MS 10000
 static char logger_buffer[1024];
 
 static void updater_printf(Updater *u, char *str, ...)
@@ -81,6 +82,7 @@ static const char *updater_error_to_str(UpdaterError error)
         CASE_STR(UPDATER_ERROR_IMAGE_CORRUPTED);
         CASE_STR(UPDATER_ERROR_APP_SECTOR_CORRUPTED);
         CASE_STR(UPDATER_ERROR_FLASH);
+        CASE_STR(UPDATER_ERROR_RESPONSE_TIMEOUT);
         default:
             return "UPDATER_UNKNOWN";
     }
@@ -105,6 +107,13 @@ static void updater_abort(Updater *u, UpdaterError error)
 static void state_wait(Updater *u)
 {
     (void)u;
+}
+
+static void state_wait_response(Updater *u)
+{
+    if(HAL_GetTick() - u->request_send_timestamp > UPDATER_MAX_REQUEST_WAIT_MS) {
+        updater_abort(u, UPDATER_ERROR_RESPONSE_TIMEOUT);
+    }
 }
 
 static void state_start_connecting(Updater *u)
@@ -533,7 +542,7 @@ static UpdaterStateHandler handlers[] = {
 
     [UPDATER_START_SEND_GET_FW_VERSION] = state_start_get_fw_version,
     [UPDATER_SENDING_GET_FW_VERSION] = state_wait,
-    [UPDATER_WAIT_FOR_FW_VERSION_RESPONSE] = state_wait,
+    [UPDATER_WAIT_FOR_FW_VERSION_RESPONSE] = state_wait_response,
 
     [UPDATER_VERIFY_FW_VERSION] = state_verify_fw_version,
 
@@ -541,7 +550,7 @@ static UpdaterStateHandler handlers[] = {
 
     [UPDATER_START_SEND_GET_FW_CHUNK] = state_start_get_fw_chunk,
     [UPDATER_SENDING_GET_FW_CHUNK] = state_wait,
-    [UPDATER_WAIT_FOR_FW_CHUNK] = state_wait,
+    [UPDATER_WAIT_FOR_FW_CHUNK] = state_wait_response,
 
     [UPDATER_SAVE_CHUNK] = state_save_chunk,
     [UPDATER_VERIFY_STAGING] = state_verify_staging,

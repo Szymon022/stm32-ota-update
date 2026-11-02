@@ -42,6 +42,7 @@ typedef enum {
     UPDATER_ERROR_NONE,
     UPDATER_ERROR_NETWORK,
     UPDATER_ERROR_LOGIC,
+    UPDATER_ERROR_RESPONSE_TIMEOUT,
     UPDATER_ERROR_IMAGE_TOO_LARGE,
     UPDATER_ERROR_IMAGE_0_SIZE,
     UPDATER_ERROR_IMAGE_CORRUPTED,
@@ -68,6 +69,7 @@ typedef struct {
 
     uint8_t request_buffer[64];
     uint16_t request_length;
+    uint32_t request_send_timestamp;
 } Updater;
 
 bool updater_init(Updater *updater, SocketClient *client, Uart *logger);
