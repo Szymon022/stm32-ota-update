@@ -11,6 +11,7 @@
 #include "update/update_request.h"
 
 #define UPDATER_MAX_COPY_RETRIES 3
+#define UPDATER_MAX_VERIFY_RETRIES 3
 static char logger_buffer[1024];
 
 static void updater_printf(Updater *u, char *str, ...)
@@ -279,11 +280,18 @@ static void state_verify_staging(Updater *u)
 
     uint8_t *staging = (uint8_t *)FLASH_STAGING_ADDR;
     uint32_t staging_crc = crc32_calc(staging, u->fw_version_info.total_size);
-    if(staging_crc != expected_crc) {
-        updater_printf(u, "[UPDATER]: Staging crc check failed.\r\n");
-        updater_abort(u, UPDATER_ERROR_FLASH);
-    } else {
+    if(staging_crc == expected_crc) {
+        u->verify_retries = 0;
         u->state = UPDATER_CPY_STAGING_TO_APP;
+        return;
+    } 
+
+    if(u->verify_retries < UPDATER_MAX_VERIFY_RETRIES) {
+        u->verify_retries++;
+        u->state = UPDATER_ERASE_STAGING;
+    } else {
+        updater_printf(u, "[UPDATER]: Staging crc check failed. Exceeded verify retries.\r\n");
+        updater_abort(u, UPDATER_ERROR_FLASH);
     }
 }
 
@@ -338,6 +346,7 @@ static void state_verify_app(Updater *u)
 {
     uint32_t app_crc = crc32_calc((uint8_t *)FLASH_APP_ADDR, u->fw_version_info.total_size);
     if(app_crc == u->fw_version_info.crc32) {
+        updater_printf(u, "[UPDATER]: App crc verified.\r\n");
         u->copy_retries = 0;
         u->state = UPDATER_UPDATE_METADATA;
         return;
@@ -350,6 +359,7 @@ static void state_verify_app(Updater *u)
         u->copy_retries++;
         u->state = UPDATER_CPY_STAGING_TO_APP;
     } else {
+        updater_printf(u, "[UPDATER]: App crc check failed. Exceeded verify retries.\r\n");
         updater_abort(u, UPDATER_ERROR_APP_SECTOR_CORRUPTED);
     }
 }
@@ -554,5 +564,6 @@ void updater_start_update(Updater *u)
     u->fw_bytes_received = 0;
     u->retries = 0;
     u->copy_retries = 0;
+    u->verify_retries = 0;
 }
 

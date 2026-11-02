@@ -55,6 +55,7 @@ typedef struct {
     UpdaterError error;
 
     uint8_t copy_retries;
+    uint8_t verify_retries;
 
     FwVersionInfo fw_version_info;
 
