@@ -133,6 +133,8 @@ static void on_get_fw_version_send(SocketStatus status, void *context)
     if(!context) return;
     Updater *u = context;
 
+    if(u->state != UPDATER_SENDING_GET_FW_VERSION) return;
+
     if(status == SOCKET_STATUS_OK) {
         u->state = UPDATER_WAIT_FOR_FW_VERSION_RESPONSE;
     } else {
@@ -159,6 +161,7 @@ static void state_start_get_fw_version(Updater *u)
         updater_abort(u, UPDATER_ERROR_LOGIC);
     } else if(status == SOCKET_TASK_STARTED) {
         u->state = UPDATER_SENDING_GET_FW_VERSION;
+        u->request_send_timestamp = HAL_GetTick();
     }
 }
 
@@ -223,6 +226,8 @@ static void on_get_fw_chunk_send(SocketStatus status, void *context)
     if(!context) return;
     Updater *u = context;
 
+    if(u->state != UPDATER_SENDING_GET_FW_CHUNK) return;
+
     if(status == SOCKET_STATUS_OK) {
         updater_printf(u, "[UPDATER]: send get_fw_chunk_request\r\n");
         u->state = UPDATER_WAIT_FOR_FW_CHUNK;
@@ -252,6 +257,7 @@ static void state_start_get_fw_chunk(Updater *u)
         updater_abort(u, UPDATER_ERROR_LOGIC);
     } else if(status == SOCKET_TASK_STARTED) {
         u->state = UPDATER_SENDING_GET_FW_CHUNK;
+        u->request_send_timestamp = HAL_GetTick();
     }
 }
 
@@ -327,7 +333,7 @@ static void state_cpy_staging_to_app(Updater *u)
     }
 
     if(props.app_valid) {
-        props.app_valid = false;
+        props.app_valid = 0;
         if(!save_props(&props)) {
             updater_printf(u, "[UPDATER]: Failed to invalidate app.\r\n");
             updater_abort(u, UPDATER_ERROR_FLASH);
