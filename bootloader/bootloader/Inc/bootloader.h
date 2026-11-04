@@ -1,11 +1,6 @@
-#include "stm32f4xx_hal.h"
+#ifndef BOOTLOADER_H
+#define BOOTLOADER_H
 
-#define FLASH_START (0x8000000U)
-// 32KB
-#define BOOTLOADER_SIZE (0x8000U)
-#define APP_START_ADDRESS (FLASH_START + BOOTLOADER_SIZE)
-#define APP_VECTOR_TABLE_ADDRESS (APP_START_ADDRESS)
-#define RESET_HANDLER_INDEX (1)
+void bootloader(void);
 
-
-void bootloader();
+#endif // BOOTLOADER_H

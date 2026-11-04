@@ -22,6 +22,9 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "bootloader.h"
+#include "crc.h"
+#include "flash.h"
+#include "props.h"
 #include "uart.h"
 #include <inttypes.h>
 #include "serial_modem.h"
@@ -41,6 +44,8 @@ typedef enum {
     APP_IDLE,
     APP_START_UPDATE,
     APP_UPDATING,
+    APP_VERYFING_BOOT,
+    APP_BOOTING,
 } AppState;
 
 /* USER CODE END PTD */
@@ -201,9 +206,47 @@ int main(void)
                 app_state = APP_IDLE;
             } else if(u.state == UPDATER_FINISHED) {
                 UART_WRITE_LITERAL(&lenovo_uart, "Updater finished work\r\n");
-                app_state = APP_IDLE;
+                app_state = APP_VERYFING_BOOT;
             }
             break;
+        }
+
+        case APP_VERYFING_BOOT:
+        {
+            Properties props;
+            if(!get_props(&props)) {
+                UART_WRITE_LITERAL(&lenovo_uart, "Failed to get props at APP_VERYFING_BOOT\r\n");
+                app_state = APP_IDLE;
+                break;
+            }
+
+            if(props.app_valid == 0) {
+                UART_WRITE_LITERAL(&lenovo_uart, "app_valid==false, unable to boot\r\n");
+                app_state = APP_IDLE;
+                break;
+            }
+
+            if(props.fw_length == 0 || props.fw_length > FLASH_APP_LEN) {
+                UART_WRITE_LITERAL(&lenovo_uart, "invalid fw length. unable to boot\r\n");
+                app_state = APP_IDLE;
+                break;
+            }
+
+            if(props.fw_crc != crc32_calc((const uint8_t *)FLASH_APP_ADDR, props.fw_length)) {
+                UART_WRITE_LITERAL(&lenovo_uart, "Invalid app image crc. unable to boot\r\n");
+                app_state = APP_IDLE;
+                break;
+            }
+
+            UART_WRITE_LITERAL(&lenovo_uart, "App image checks passed\r\n");
+
+            app_state = APP_BOOTING;
+            break;
+        }
+
+        case APP_BOOTING:
+        {
+            UART_WRITE_LITERAL(&lenovo_uart, "Booting...\r\n");
         }
 
         default:
