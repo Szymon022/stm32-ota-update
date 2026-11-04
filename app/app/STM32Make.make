@@ -75,8 +75,6 @@ endif
 ######################################
 # C sources
 C_SOURCES =  \
-../../shared/datastructures/Src/circular_buffer.c \
-../../shared/uart/Src/uart.c \
 Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal.c \
 Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_cortex.c \
 Drivers/STM32F4xx_HAL_Driver/Src/stm32f4xx_hal_dma.c \
@@ -104,7 +102,6 @@ CXX_SOURCES = \
 
 # ASM sources
 ASM_SOURCES =  \
-Src/bootloader.S \
 startup_stm32f446xx.s
 
 
@@ -191,8 +188,6 @@ AS_INCLUDES = \
 # C includes
 C_INCLUDES =  \
 -I../../libs/unity \
--I../../shared/datastructures/Inc \
--I../../shared/uart/Inc \
 -IDrivers/CMSIS/Device/ST/STM32F4xx/Include \
 -IDrivers/CMSIS/Include \
 -IDrivers/STM32F4xx_HAL_Driver/Inc \

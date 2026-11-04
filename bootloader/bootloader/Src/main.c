@@ -247,6 +247,11 @@ int main(void)
         case APP_BOOTING:
         {
             UART_WRITE_LITERAL(&lenovo_uart, "Booting...\r\n");
+            bootloader();
+
+            // this will execute only if bootloader() returned, so only when app is bootable
+            UART_WRITE_LITERAL(&lenovo_uart, "Failed to boot.\r\n");
+            app_state = APP_IDLE;
         }
 
         default:
