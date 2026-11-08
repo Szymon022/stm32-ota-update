@@ -9,7 +9,7 @@
 #include <string.h>
 
 #define AT_TCP_CONNECT(ip, port) "AT+CIPSTART=\"TCP\",\"%s\",%s\r\n", (ip), (port)
-#define AT_TCP_CLOSE "AT+CIPCLOSE=0\r\n"
+#define AT_TCP_CLOSE "AT+CIPCLOSE\r\n"
 #define AT_TCP_CLOSE_LENGTH (sizeof(AT_TCP_CLOSE) - 1)
 
 static void socket_reset_session(SocketClient *client)
@@ -94,11 +94,9 @@ static void on_disconnect_response(Esp32Status status, uint8_t *response, uint16
     if(!context) return;
     SocketClient *client = context;
 
-    // ESP32_ERROR -> closing closed connection
-    // ESP32_OK -> disconnected
-    // ESP32_OVERFLOW -> assume disconected
-    // ESP32_TIEOUT -> esp32 is disconnected anyway
-    set_connection_state(client, SOCKET_DISCONNECTED);
+    if(status == ESP32_OK) {
+        set_connection_state(client, SOCKET_DISCONNECTED);
+    }
 }
 
 static void on_send(Esp32Status status, uint8_t *data, uint16_t length, void *context)
