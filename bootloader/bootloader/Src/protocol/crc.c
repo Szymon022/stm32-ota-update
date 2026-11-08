@@ -31,6 +31,7 @@ if (!data || length == 0) return 0;
 // VARIANT: zlib, ethernet, PNG one
 uint32_t crc32_update(uint32_t crc, const uint8_t *data, uint32_t length)
 {
+    crc = ~crc;
     for (uint32_t i = 0; i < length; i++) {
         crc ^= data[i];
         for (uint8_t bit = 0; bit < 8; bit++) {
@@ -38,11 +39,11 @@ uint32_t crc32_update(uint32_t crc, const uint8_t *data, uint32_t length)
             else         crc >>= 1;
         }
     }
-    return crc;
+    return ~crc;
 }
 
 uint32_t crc32_calc(const uint8_t *data, uint32_t length)
 {
-    return crc32_update(0xFFFFFFFFu, data, length) ^ 0xFFFFFFFFu;
+    return crc32_update(0, data, length);
 }
 

@@ -307,6 +307,7 @@ static void state_verify_staging(Updater *u)
     } 
 
     if(u->verify_retries < UPDATER_MAX_VERIFY_RETRIES && socket_is_connected(u->client)) {
+        updater_printf(u, "[UPDATER]: Expected staging crc=%08lX, actual=%08lX\r\n", expected_crc, staging_crc);
         u->verify_retries++;
         u->fw_bytes_received = 0;
         u->fw_chunk_length = 0;
