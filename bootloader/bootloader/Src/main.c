@@ -25,6 +25,7 @@
 #include "crc.h"
 #include "flash.h"
 #include "props.h"
+#include "stm32f4xx_hal.h"
 #include "uart.h"
 #include <inttypes.h>
 #include "serial_modem.h"
@@ -247,6 +248,7 @@ int main(void)
         case APP_BOOTING:
         {
             UART_WRITE_LITERAL(&lenovo_uart, "Booting...\r\n");
+            HAL_Delay(1000);
             bootloader();
 
             // this will execute only if bootloader() returned, so only when app is bootable

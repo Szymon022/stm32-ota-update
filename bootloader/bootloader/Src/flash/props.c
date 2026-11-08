@@ -24,6 +24,7 @@ bool save_props(Properties *props)
 {
     if(!props) return false;
     if(HAL_FLASH_Unlock() != HAL_OK) return false;
+    props->magic = PROPS_MAGIC;
 
     FLASH_EraseInitTypeDef erase;
     erase.TypeErase = FLASH_TYPEERASE_SECTORS;

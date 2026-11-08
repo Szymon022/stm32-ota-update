@@ -421,7 +421,8 @@ static void state_update_metadata(Updater *u)
         updater_abort(u, UPDATER_ERROR_FLASH);
         return;
     }
-    updater_printf(u, "[UPDATER]: Saved props fw_version=%d, fw_length=%d\r\n", props.fw_version, props.fw_length);
+    updater_printf(u, "[UPDATER]: Saved props fw_version=%d, fw_length=%d, fw_crc=%08lX, app_valid=%d\r\n", 
+            props.fw_version, props.fw_length, props.fw_crc, props.app_valid);
 
     u->state = UPDATER_START_DISCONNECTING;
 }
