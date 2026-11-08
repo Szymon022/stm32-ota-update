@@ -10,7 +10,23 @@
 
 #define AT_TCP_CONNECT(ip, port) "AT+CIPSTART=\"TCP\",\"%s\",%s\r\n", (ip), (port)
 #define AT_TCP_CLOSE "AT+CIPCLOSE=0\r\n"
-#define AT_TCP_CLOSE_LENGTH sizeof(AT_TCP_CLOSE)
+#define AT_TCP_CLOSE_LENGTH (sizeof(AT_TCP_CLOSE) - 1)
+
+static void socket_reset_session(SocketClient *client)
+{
+    framer_init(&client->framer);
+
+    client->sequence_number = 0;
+    client->last_received_sequence_number = -1;
+    client->last_send_sequence_number = -1;
+    client->send_length = 0;
+    client->status_length = 0;
+    client->resend_counter = 0;
+    client->send_callback = NULL;
+    memset(&client->received_packet, 0, sizeof(client->received_packet));
+
+    client->state = SOCKET_IDLE;
+}
 
 static void ipd_callback(uint8_t *data, uint16_t length, void *context)
 {
@@ -37,6 +53,8 @@ static void set_connection_state(SocketClient *client, SocketConnectionState new
 
         if(!client->connection_callback) return;
         if(new_state == SOCKET_CONNECTED) {
+            esp32_reset_rx(client->esp32);
+            socket_reset_session(client);
             client->connection_callback(true, client->context);
         } else if(new_state == SOCKET_DISCONNECTED) {
             client->connection_callback(false, client->context);
@@ -374,7 +392,8 @@ void socket_tick(SocketClient *client)
 SocketTaskStatus socket_connect(SocketClient *client, const char *ip, const char *port)
 {
     if(!client || !ip || !port) return SOCKET_TASK_REJECTED;
-    if(client->state != SOCKET_IDLE || socket_is_connected(client)) return SOCKET_TASK_REJECTED;
+    if(socket_is_connected(client)) return SOCKET_TASK_REJECTED;
+    if(client->state != SOCKET_IDLE) return SOCKET_TASK_BUSY;
 
     uint16_t length = snprintf((char *)client->send_buffer, sizeof(client->send_buffer), AT_TCP_CONNECT(ip, port));
     client->send_length = length;
@@ -394,7 +413,8 @@ SocketTaskStatus socket_connect(SocketClient *client, const char *ip, const char
 SocketTaskStatus socket_disconnect(SocketClient *client) 
 {
     if(!client) return SOCKET_TASK_REJECTED;
-    if(client->state != SOCKET_IDLE || !socket_is_connected(client)) return SOCKET_TASK_REJECTED;
+    if(!socket_is_connected(client)) return SOCKET_TASK_REJECTED;
+    if(client->state != SOCKET_IDLE) return SOCKET_TASK_BUSY;
 
     Esp32TaskStatus status = esp32_send_at_command_async(client->esp32, (uint8_t *)AT_TCP_CLOSE, AT_TCP_CLOSE_LENGTH, on_disconnect_response, 5000);
 

@@ -5,7 +5,7 @@
 #include <stdbool.h>
 #include "packet_defs.h"
 
-#define FRAMER_BUFFER_MAX_SIZE 1024
+#define FRAMER_BUFFER_MAX_SIZE (1024*2)
 #define FRAMER_SPACE_LEFT(framer) ((FRAMER_BUFFER_MAX_SIZE - 1) - (framer)->length)
 
 typedef struct {

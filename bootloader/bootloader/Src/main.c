@@ -22,25 +22,31 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "bootloader.h"
+#include "crc.h"
+#include "flash.h"
+#include "props.h"
+#include "stm32f4xx_hal.h"
 #include "uart.h"
+#include <inttypes.h>
 #include "serial_modem.h"
 #include "socket_client.h"
 #include "esp32.h"
 #include "esp32_init.h"
 #include <stdio.h>
+#include <string.h>
 #include "secrets.h"
+#include "update/updater.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
 
 typedef enum {
-  APP_TIMER,
-  APP_CONNECTING_TCP,
-  APP_WAIT_CONNECTING_TCP,
-  APP_SENDING_BINARY,
-  APP_WAIT_SENDING_BINARY,
-  APP_WAIT_FOR_RECEIVE
+    APP_IDLE,
+    APP_START_UPDATE,
+    APP_UPDATING,
+    APP_VERYFING_BOOT,
+    APP_BOOTING,
 } AppState;
 
 /* USER CODE END PTD */
@@ -62,7 +68,7 @@ UART_HandleTypeDef huart3;
 /* USER CODE BEGIN PV */
 
 UART_HandleTypeDef *lenovo_uart_handle = &huart2;
-UART_HandleTypeDef *serial_modem_uart_handle = &huart3;
+UART_HandleTypeDef *esp32_uart_handle = &huart3;
 
 /* USER CODE END PV */
 
@@ -77,50 +83,9 @@ static void MX_USART3_UART_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-static Uart serial_modem_uart, lenovo_uart;
-static uint8_t debug[256];
-static uint16_t debug_length;
+static Uart esp32_uart, lenovo_uart;
 
-static AppState app_state = APP_CONNECTING_TCP;
-static void on_network_status_changed(bool is_connected, void *context)
-{
-    if(is_connected) {
-        UART_WRITE_LITERAL(&lenovo_uart, "TCP connected\r\n");
-        app_state = APP_TIMER;
-    } else {
-        UART_WRITE_LITERAL(&lenovo_uart, "TCP disconnected. Trying to recover\r\n");
-        app_state = APP_CONNECTING_TCP;
-    }
-}
-
-static void on_packet_received(SocketStatus status, uint8_t *data, uint16_t length, void *context)
-{
-    if(!context) return;
-
-    if(status == SOCKET_STATUS_OK) {
-        debug_length = snprintf((char *)debug, sizeof(debug), "Received [%d bytes]: |%.*s|\n", length, length, data);
-    } else {
-        debug_length = snprintf((char *)debug, sizeof(debug), "Received status %d\n", status); 
-    }
-    app_state = APP_TIMER;
-    uart_write(&lenovo_uart, debug, debug_length);
-}
-
-static void on_binary_send(SocketStatus status, void *context)
-{
-    if(status == SOCKET_STATUS_OK) {
-        UART_WRITE_LITERAL(&lenovo_uart, "Binary send\r\n");
-        app_state = APP_WAIT_FOR_RECEIVE;
-        return;
-    } else if(status == SOCKET_STATUS_TIMEOUT) {
-        UART_WRITE_LITERAL(&lenovo_uart, "Binary send timeout. Retrying.\r\n");
-    } else if(status == SOCKET_STATUS_ERROR) {
-        UART_WRITE_LITERAL(&lenovo_uart, "Binary send error. Retrying\r\n");
-    } else if(status == SOCKET_STATUS_OVERFLOW) {
-        UART_WRITE_LITERAL(&lenovo_uart, "Binary send overflow. Retrying\r\n");
-    }
-    app_state = APP_TIMER;
-}
+static AppState app_state = APP_START_UPDATE;
 
 /* USER CODE END 0 */
 
@@ -166,11 +131,11 @@ int main(void)
   static uint8_t lenovo_tx_buffer[256*4*4];
   static uint8_t serial_modem_tx_buffer[1024];
   // +1 becase implementation uses circular buffer which has real capacity of 1 less than buffer size
-  static uint8_t serial_modem_rx_buffer[1024];
+  static uint8_t serial_modem_rx_buffer[4*1024];
 
   bool serial_init = uart_init(
-    &serial_modem_uart, 
-    serial_modem_uart_handle,
+    &esp32_uart, 
+    esp32_uart_handle,
     serial_modem_tx_buffer,
     sizeof(serial_modem_tx_buffer),
     serial_modem_rx_buffer, 
@@ -181,7 +146,7 @@ int main(void)
     Error_Handler();
   }
 
-  if(!uart_rx_start(&serial_modem_uart)) {
+  if(!uart_rx_start(&esp32_uart)) {
     Error_Handler();
   }
 
@@ -189,18 +154,12 @@ int main(void)
     Error_Handler();
   }
 
-  static SerialModem serial_modem;
-
-  if(!serial_modem_init(&serial_modem, &serial_modem_uart)) {
+  static Esp32 esp32;
+  if(!esp32_init(&esp32, &esp32_uart, NULL, NULL, NULL)) {
     Error_Handler();
   }
 
-  Esp32 esp32;
-  if(!esp32_init(&esp32, &serial_modem_uart, NULL, NULL, NULL)) {
-    Error_Handler();
-  }
-
-  EspInit init;
+  static EspInit init;
   if(!espinit(&init, &esp32, WIFI_NAME, WIFI_PASSWORD)) {
       Error_Handler();
   }
@@ -215,59 +174,87 @@ int main(void)
       UART_WRITE_LITERAL(&lenovo_uart, "ESP INIT DONE\r\n");
   }
 
-  SocketClient sc;
-  if(!socket_init(&sc, &esp32, on_network_status_changed, on_packet_received, &sc)) {
+  static SocketClient sc;
+  if(!socket_init(&sc, &esp32, NULL, NULL, &sc)) {
       Error_Handler();
   }
   UART_WRITE_LITERAL(&lenovo_uart, "Initialized SocketClient\r\n");
 
-  uint32_t prev_time = HAL_GetTick();
+  static Updater u;
 
-  uint32_t last_send = prev_time;
-  uint32_t last_try_connect = prev_time;
+  if(!updater_init(&u, &sc, &lenovo_uart)) {
+      Error_Handler();
+  }
+  UART_WRITE_LITERAL(&lenovo_uart, "Initialized Updater\r\n");
 
   while (1)
   {
-    uint32_t current_time = HAL_GetTick();
 
     switch(app_state) {
-        case APP_CONNECTING_TCP:
+        case APP_IDLE:
+            break;
+        case APP_START_UPDATE: 
         {
-            if(current_time - last_try_connect >= 10000) {
-                UART_WRITE_LITERAL(&lenovo_uart, "Trying reconnect to TCP\r\n");
-                SocketTaskStatus s = socket_connect(&sc, OTA_SERVER_IP, OTA_SERVER_PORT);
-                if(s == SOCKET_TASK_REJECTED) {
-                    Error_Handler();
-                } else if(s == SOCKET_TASK_STARTED) {
-                    app_state = APP_WAIT_CONNECTING_TCP;
-                    last_try_connect = current_time;
-                }
+            updater_start_update(&u);
+            app_state = APP_UPDATING;
+            break;
+        }
+
+        case APP_UPDATING:
+        {
+            if(u.state == UPDATER_ERROR) {
+                UART_WRITE_LITERAL(&lenovo_uart, "Updater finished in error state\r\n");
+                app_state = APP_IDLE;
+            } else if(u.state == UPDATER_FINISHED) {
+                UART_WRITE_LITERAL(&lenovo_uart, "Updater finished work\r\n");
+                app_state = APP_VERYFING_BOOT;
             }
             break;
         }
 
-        case APP_WAIT_CONNECTING_TCP:
-            break;
-            
-        case APP_TIMER: 
+        case APP_VERYFING_BOOT:
         {
-            if(current_time - last_send >= 200) {
-                SocketTaskStatus s = socket_send(&sc, (uint8_t *)"Hello world!", 14, on_binary_send);
-                if(s == SOCKET_TASK_STARTED) {
-                    app_state = APP_SENDING_BINARY;
-                    last_send = current_time;
-                } else if(s == SOCKET_TASK_REJECTED) {
-                    Error_Handler();
-                }
+            Properties props;
+            if(!get_props(&props)) {
+                UART_WRITE_LITERAL(&lenovo_uart, "Failed to get props at APP_VERYFING_BOOT\r\n");
+                app_state = APP_IDLE;
+                break;
             }
+
+            if(props.app_valid == 0) {
+                UART_WRITE_LITERAL(&lenovo_uart, "app_valid==false, unable to boot\r\n");
+                app_state = APP_IDLE;
+                break;
+            }
+
+            if(props.fw_length == 0 || props.fw_length > FLASH_APP_LEN) {
+                UART_WRITE_LITERAL(&lenovo_uart, "invalid fw length. unable to boot\r\n");
+                app_state = APP_IDLE;
+                break;
+            }
+
+            if(props.fw_crc != crc32_calc((const uint8_t *)FLASH_APP_ADDR, props.fw_length)) {
+                UART_WRITE_LITERAL(&lenovo_uart, "Invalid app image crc. unable to boot\r\n");
+                app_state = APP_IDLE;
+                break;
+            }
+
+            UART_WRITE_LITERAL(&lenovo_uart, "App image checks passed\r\n");
+
+            app_state = APP_BOOTING;
             break;
         }
 
-        case APP_SENDING_BINARY: 
-            break;
+        case APP_BOOTING:
+        {
+            UART_WRITE_LITERAL(&lenovo_uart, "Booting...\r\n");
+            HAL_Delay(1000);
+            bootloader();
 
-        case APP_WAIT_FOR_RECEIVE:
-            break;
+            // this will execute only if bootloader() returned, so only when app is bootable
+            UART_WRITE_LITERAL(&lenovo_uart, "Failed to boot.\r\n");
+            app_state = APP_IDLE;
+        }
 
         default:
         {
@@ -275,7 +262,7 @@ int main(void)
             Error_Handler();
         }
     }
-    socket_tick(&sc);
+    updater_tick(&u);
 
     /* USER CODE END WHILE */
 

@@ -1,13 +1,14 @@
 #include "packet.h"
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include "crc.h"
 #include "packet_defs.h"
 
-#define MAX_CRC_BUFFER 512
+#define MAX_CRC_BUFFER (2*1024 + 20)
 static uint8_t crc_calculate_buffer[MAX_CRC_BUFFER];
 
-#define PACKET_HEADER_SIZE(packet) sizeof((packet)->sync_bytes) + sizeof((packet)->type) + sizeof((packet)->sequence_number) + sizeof((packet)->length)
+#define PACKET_HEADER_SIZE(packet) (sizeof((packet)->sync_bytes) + sizeof((packet)->type) + sizeof((packet)->sequence_number) + sizeof((packet)->length))
 
 bool packet_create_status(Packet *packet, PacketType type, uint8_t sequence_number)
 {
@@ -59,7 +60,7 @@ static bool has_sync_bytes(const uint8_t *bytes, const uint16_t length, uint16_t
     uint16_t sync_bytes;
     for(i = 0; i < length - 1; i++) {
         // sync_bytes = *(uint16_t *)(bytes + i);
-        sync_bytes = (uint16_t)(bytes[i] | (bytes[i + 1] << 8));
+        sync_bytes = (uint16_t)(bytes[i] | ((uint16_t)bytes[i + 1] << 8));
         if(sync_bytes == PACKET_SYNC_BYTES) {
             found = true; 
             break;
@@ -84,14 +85,14 @@ bool packet_from_bytes(uint8_t *bytes, const uint16_t length, Packet *packet)
     uint16_t sync_bytes;
     uint16_t read_idx = 0;
 
-    sync_bytes = (uint16_t)(bytes[0] | (bytes[1] << 8));
+    sync_bytes = (uint16_t)(bytes[0] | ((uint16_t)bytes[1] << 8));
     if(sync_bytes != PACKET_SYNC_BYTES) return false; 
     read_idx += sizeof(packet->sync_bytes);
 
     uint8_t type = bytes[read_idx++];
     uint8_t sequence_number = bytes[read_idx++];
 
-    uint16_t data_length = *(uint16_t *)(bytes + read_idx);
+    uint16_t data_length = (uint16_t)bytes[read_idx] | ((uint16_t)bytes[read_idx + 1] << 8);
     read_idx += sizeof(packet->length);
 
     if(length < PACKET_HEADER_SIZE(packet) + data_length + sizeof(packet->crc)) {
@@ -101,7 +102,7 @@ bool packet_from_bytes(uint8_t *bytes, const uint16_t length, Packet *packet)
     uint8_t *data_start = data_length > 0 ? &bytes[read_idx] : NULL;
     read_idx += data_length;
 
-    uint16_t crc = *(uint16_t *)(bytes + read_idx);
+    uint16_t crc = (uint16_t)bytes[read_idx] | ((uint16_t)bytes[read_idx + 1] << 8);
 
     packet->sync_bytes = sync_bytes;
     packet->type = type;

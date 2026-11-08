@@ -18,12 +18,11 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include "stm32f4xx_hal.h"
+#include "stm32f4xx_hal_gpio.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
-#include "uart.h"
-#include <string.h>
 
 /* USER CODE END Includes */
 
@@ -48,9 +47,6 @@ UART_HandleTypeDef huart3;
 
 /* USER CODE BEGIN PV */
 
-UART_HandleTypeDef *lenovo = &huart2;
-UART_HandleTypeDef *esp32 = &huart3;
-
 
 /* USER CODE END PV */
 
@@ -66,15 +62,6 @@ static void MX_USART3_UART_Init(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 
-static void setup_vector_table() {
-  // offset vector table address by bootloader size to use app's vector table
-  SCB->VTOR = BOOTLOADER_SIZE;
-}
-
-static uint8_t tx_buffer[64];
-static uint8_t rx_buffer[64];
-static Uart uart;
-
 /* USER CODE END 0 */
 
 /**
@@ -85,7 +72,7 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-  setup_vector_table();
+  __enable_irq();
 
   /* USER CODE END 1 */
 
@@ -110,65 +97,19 @@ int main(void)
   MX_USART2_UART_Init();
   MX_USART3_UART_Init();
   /* USER CODE BEGIN 2 */
-
-//   char response[256] = {0};
-
-// // 1. CLEAR MANDATORY GUARD TIME BEFORE +++
-//   HAL_Delay(1000); 
-
-//   char break_passthrough[] = "+++\r\n";
-//   char delay_msg[] = "Delaying for 2 s\r\n";
-//   char close_connection[] = "AT+CIPCLOSE\r\n";
-//   char tcp_connection[] = "AT+CIPSTART=\"TCP\",\"192.168.1.17\",8080\r\n";
-//   char enable_passthrough[] = "AT+CIPMODE=1\r\n";
-//   char enter_passthrough[] = "AT+CIPSEND\r\n";
+  HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, GPIO_PIN_SET);
 
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
 
-  if(!uart_init(&uart, lenovo, tx_buffer, 64, rx_buffer, 64)) {
-    Error_Handler();
-  }
-
-  if(!uart_rx_start(&uart)) {
-    Error_Handler();
-  }
-
-  uint32_t last_tx_timestamp = HAL_GetTick();
-
-  uint8_t data[32]; 
-
   while (1)
   {
-    uint32_t current_time = HAL_GetTick();
-
-    if(current_time - last_tx_timestamp > 1000) {
+      HAL_Delay(300);
       HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
-      last_tx_timestamp = current_time;
-    }
-
-    uint16_t read = uart_read(&uart, data, sizeof(data));
-
-    if(read > 0) {
-      uart_write(&uart, data, read);
-    }
-
-    // if(send < to_send) {
-    //   to_send -= send;
-    //   to_send_idx += send;
-    // } else {
-    //   to_send = msg_size;
-    //   to_send_idx = 0;
-    // }
-
-
-    // if(send < sizeof(msg) - 1) {
-    //   to_send = 
-    // }
-    /* USER CODE END WHILE */
-   }
+      /* USER CODE END WHILE */
+  }
 
     /* USER CODE BEGIN 3 */
 }

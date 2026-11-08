@@ -7,7 +7,6 @@ static const uint8_t BUSY_S[]   = "busy s...\r\n";
 static const uint8_t OK[]       = "OK\r\n";
 static const uint8_t SEND_OK[]  = "SEND OK\r\n";
 static const uint8_t ERROR[]    = "ERROR\r\n";
-static const uint8_t IPD[]      = "+IPD,";
 static const uint8_t PROMPT[]   = "OK\r\n\r\n>";
 
 static const uint8_t WIFI_CONNECTED[]   = "WIFI CONNECTED\r\n";
@@ -20,7 +19,6 @@ static const uint8_t TCP_CLOSED[]       = "CLOSED\r\n";
 #define OK_LEN      sizeof(OK) - 1
 #define SEND_OK_LEN sizeof(SEND_OK) - 1
 #define ERROR_LEN   sizeof(ERROR) - 1
-#define IPD_LEN     sizeof(IPD) - 1
 #define PROMPT_LEN  sizeof(PROMPT) - 1
 
 #define WIFI_CONNECTED_LEN  sizeof(WIFI_CONNECTED) - 1
@@ -43,67 +41,6 @@ static bool find(uint8_t *heystack, uint16_t heystack_length, const uint8_t *nee
     }
 
     return false;
-}
-
-bool parse_ipd_message(uint8_t *data, uint16_t length, uint8_t **out_bytes, uint16_t *out_data_length, uint8_t **ipd_start, uint16_t *out_msg_length)
-{
-    // +IPD,length:data
-    // minimal valid message: +IPD,1:x - length>=8
-    if(data == NULL || length < 8) return false;
-
-    // +IPD, can be prepended with random bytes
-    uint16_t ipd_start_idx = 0;
-    bool ipd_found = false;
-    for(uint16_t i = 0; i <= length - 5; i++) {
-        if(memcmp(&data[i], IPD, IPD_LEN) == 0) {
-            ipd_start_idx = i;
-            ipd_found = true;
-            if(ipd_start) *ipd_start = data + i;
-            break;
-        }
-    }
-
-    if(!ipd_found) {
-        return false;
-    }
-
-    uint16_t parsed_length = 0;
-    uint16_t i = ipd_start_idx + IPD_LEN;
-    while(i < length && data[i] != ':') {
-        if(data[i] >= '0' && data[i] <= '9') {
-            parsed_length = (parsed_length * 10) + (data[i] - '0');
-        } else {
-            return false;
-        }
-        i++;
-    }
-
-    if(i == length || data[i] != ':') {
-        return false;
-    }
-
-    // we are at the first byte of data
-    i += 1;
-
-    // not enough data
-    if(i + parsed_length > length) {
-        return false;
-    }
-
-    if(out_bytes) {
-        *out_bytes = data + i;
-    }
-
-
-    if(out_data_length) {
-        *out_data_length = parsed_length;
-    }
-
-    if(out_msg_length) {
-        *out_msg_length = i + parsed_length - ipd_start_idx;
-    }
-
-    return true;
 }
 
 bool parse_at_status(uint8_t *data, uint16_t length, AtStatus *status, uint16_t *consumed_length)
