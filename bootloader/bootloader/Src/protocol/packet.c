@@ -5,8 +5,6 @@
 #include "crc.h"
 #include "packet_defs.h"
 
-#define PACKET_HEADER_SIZE(packet) (sizeof((packet)->sync_bytes) + sizeof((packet)->type) + sizeof((packet)->sequence_number) + sizeof((packet)->length))
-
 bool packet_create_status(Packet *packet, PacketType type, uint8_t sequence_number)
 {
     if(!packet) return false;
@@ -22,7 +20,7 @@ bool packet_create_status(Packet *packet, PacketType type, uint8_t sequence_numb
 
 bool packet_create_data(Packet *packet, uint8_t *data, uint16_t length, uint8_t sequence_number) 
 {
-    if(!packet || !data || length == 0) return false;
+    if(!packet || !data || length == 0 || length > PACKET_MAX_DATA_LENGTH) return false;
 
     packet->sync_bytes = PACKET_SYNC_BYTES;
     packet->type = DATA;
@@ -73,28 +71,22 @@ bool packet_to_bytes(const Packet *packet, uint8_t *bytes, uint16_t max_length, 
 
     uint16_t write_offset = 0;
 
-    uint8_t *sync_bytes = (uint8_t *)(&packet->sync_bytes);
-    // little endian
-    bytes[write_offset++] = sync_bytes[0];
-    bytes[write_offset++] = sync_bytes[1];
+    bytes[write_offset++] = (uint8_t)(packet->sync_bytes & 0xFF);
+    bytes[write_offset++] = (uint8_t)((packet->sync_bytes >> 8) & 0xFF);
 
     bytes[write_offset++] = packet->type;
     bytes[write_offset++] = packet->sequence_number;
 
-    uint8_t *length_bytes = (uint8_t *)(&packet->length);
-    // little endian
-    bytes[write_offset++] = length_bytes[0];
-    bytes[write_offset++] = length_bytes[1];
+    bytes[write_offset++] = (uint8_t)(packet->length & 0xFF);
+    bytes[write_offset++] = (uint8_t)((packet->length >> 8) & 0xFF);
 
     if(packet->data) {
         memcpy(&bytes[write_offset] , packet->data, packet->length);
     }
     write_offset += packet->length;
 
-    uint8_t *crc_bytes = (uint8_t *)(&packet->crc);
-    // little endian
-    bytes[write_offset++] = crc_bytes[0];
-    bytes[write_offset] = crc_bytes[1];
+    bytes[write_offset++] = (uint8_t)(packet->crc & 0xFF);
+    bytes[write_offset++] = (uint8_t)((packet->crc >> 8) & 0xFF);
 
     return true;
 }
@@ -103,7 +95,7 @@ uint16_t packet_get_size(const Packet *packet)
 {
     if(!packet) return 0;
 
-    return PACKET_HEADER_SIZE(packet) + packet->length + sizeof(packet->crc);
+    return PACKET_HEADER_BYTES + packet->length + PACKET_CRC_BYTES;
 }
 
 bool packet_get_type(const Packet *packet, PacketType *type) 
