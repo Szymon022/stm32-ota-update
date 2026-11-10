@@ -11,6 +11,9 @@
 #define AT_WIFI_CONNECT(ssid, passwd) "AT+CWJAP=\"%s\",\"%s\"\r\n", (ssid), (passwd)
 #define AT_TCP_CONNECT(ip, port) "AT+CIPSTART=\"TCP\",\"%s\",%s\r\n", (ip), (port)
 
+static uint8_t AT_DISCONNECT[] = "AT+CIPCLOSE\r\n";
+#define AT_DISCONNECT_LEN (sizeof(AT_DISCONNECT) - 1)
+
 static uint8_t AT_STATION_MODE[] = "AT+CWMODE=1\r\n";
 #define AT_STATION_MODE_LEN (sizeof(AT_STATION_MODE) - 1)
 
@@ -19,6 +22,17 @@ static uint8_t AT_DISABLE_ECHO[] = "ATE0\r\n";
 
 #define MAX_CMD_LENGTH 256
 static uint8_t cmd[MAX_CMD_LENGTH];
+
+static void on_disconnect(Esp32Status status, uint8_t *data, uint16_t length, void *context)
+{
+    (void)status;
+    (void)data;
+    (void)length;
+
+    if(!context) return;
+    EspInit *init = context;
+    init->state = ESP_INIT_TRIGGER_RESET;
+}
 
 static void on_echo_disable(Esp32Status status, uint8_t *data, uint16_t length, void *context)
 {
@@ -66,7 +80,7 @@ bool espinit(EspInit *init, Esp32 *esp32, char *wifi_ssid, char *wifi_passwd, GP
     init->enable_pin = enable_pin;
     init->triggering_reset = false;
 
-    init->state = ESP_INIT_TRIGGER_RESET;
+    init->state = ESP_INIT_DISCONNECT;
     init->esp = esp32;
     init->wifi_ssid = wifi_ssid;
     init->wifi_passwd = wifi_passwd;
@@ -77,10 +91,27 @@ void espinit_tick(EspInit *init)
 {
     if(!init) return;
     switch(init->state) {
+        case ESP_INIT_DISCONNECT:
+        {
+            Esp32TaskStatus status = esp32_send_at_command_async(init->esp, AT_DISCONNECT, AT_DISCONNECT_LEN, on_disconnect, 10000); 
+            if(status == ESP32_TASK_REJECTED) {
+                init->state = ESP_INIT_ERROR;
+            } else if(status == ESP32_TASK_STARTED) {
+                init->state = ESP_INIT_WAIT_DISCONNECT;
+            }
+            break;
+        }
+
+        case ESP_INIT_WAIT_DISCONNECT:
+            break;
+
         case ESP_INIT_TRIGGER_RESET:
         {
             uint32_t now = HAL_GetTick();
             if(!init->triggering_reset) {
+                uart_flush(init->esp->uart);
+                init->esp->response_length = 0;
+                esp32_reset_rx(init->esp);
                 HAL_GPIO_WritePin(init->enable_port, init->enable_pin, GPIO_PIN_RESET);
                 init->triggering_reset = true;
                 init->last_reset_time_ms = now;

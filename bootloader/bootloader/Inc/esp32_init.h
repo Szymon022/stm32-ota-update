@@ -7,6 +7,8 @@
 #include "stm32f4xx_hal.h"
 
 typedef enum {
+    ESP_INIT_DISCONNECT,
+    ESP_INIT_WAIT_DISCONNECT,
     ESP_INIT_TRIGGER_RESET,
     ESP_INIT_WAIT_RESET,
     ESP_INIT_DISABLING_ECHO,
