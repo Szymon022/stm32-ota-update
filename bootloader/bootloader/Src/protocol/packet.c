@@ -5,9 +5,6 @@
 #include "crc.h"
 #include "packet_defs.h"
 
-#define MAX_CRC_BUFFER (2*1024 + 20)
-static uint8_t crc_calculate_buffer[MAX_CRC_BUFFER];
-
 #define PACKET_HEADER_SIZE(packet) (sizeof((packet)->sync_bytes) + sizeof((packet)->type) + sizeof((packet)->sequence_number) + sizeof((packet)->length))
 
 bool packet_create_status(Packet *packet, PacketType type, uint8_t sequence_number)
@@ -19,14 +16,7 @@ bool packet_create_status(Packet *packet, PacketType type, uint8_t sequence_numb
     packet->sequence_number = sequence_number;
     packet->length = 0;
     packet->data = NULL;
-
-    uint16_t length;
-    if(!packet_to_bytes(packet, crc_calculate_buffer, MAX_CRC_BUFFER, &length)) {
-        return false;
-    }
-
-    // calculate crc of whole packet except the crc field
-    packet->crc = crc_create(crc_calculate_buffer, length - sizeof(packet->crc));
+    packet->crc = packet_crc16(packet);
     return true;
 }
 
@@ -39,15 +29,7 @@ bool packet_create_data(Packet *packet, uint8_t *data, uint16_t length, uint8_t 
     packet->sequence_number = sequence_number;
     packet->length = length;
     packet->data = data;
-
-    uint16_t packet_length;
-    if(!packet_to_bytes(packet, crc_calculate_buffer, MAX_CRC_BUFFER, &packet_length)) {
-        return false;
-    }
-
-    // calculate crc of whole packet except the crc field
-    packet->crc = crc_create(crc_calculate_buffer, packet_length - sizeof(packet->crc));
-
+    packet->crc = packet_crc16(packet);
     return true;
 }
 
@@ -155,11 +137,31 @@ bool packet_get_type(const Packet *packet, PacketType *type)
     return true;
 }
 
+uint16_t packet_crc16(const Packet *packet)
+{
+    if(!packet) return 0;
+
+    uint8_t header[PACKET_HEADER_BYTES];
+    header[0] = (uint8_t)(packet->sync_bytes & 0xFF);
+    header[1] = (uint8_t)(packet->sync_bytes >> 8);
+    header[2] = packet->type;
+    header[3] = packet->sequence_number;
+    header[4] = (uint8_t)(packet->length & 0xFF);
+    header[5] = (uint8_t)(packet->length >> 8);
+
+    uint16_t crc = crc16_update(CRC16_INIT, header, sizeof(header));
+
+    if(packet->data && packet->length > 0) {
+        crc = crc16_update(crc, packet->data, packet->length);
+    }
+
+    return crc;
+}
+
 bool packet_verify_crc(const Packet *packet)
 {
-    uint16_t length;
-    if(!packet_to_bytes(packet, crc_calculate_buffer, MAX_CRC_BUFFER, &length)) return false;
+    if(!packet) return false;
 
-    return crc_verify(crc_calculate_buffer, length - sizeof(packet->crc), packet->crc);
+    return packet_crc16(packet) == packet->crc;
 }
 
