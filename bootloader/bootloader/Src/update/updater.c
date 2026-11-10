@@ -269,16 +269,9 @@ static void state_save_chunk(Updater *u)
         return;
     }
 
-    bool success = true;
-    for(uint16_t i = 0; i < u->fw_chunk_length; i++) {
-        uint32_t write_addr = FLASH_STAGING_ADDR + u->fw_bytes_received + i;
-        if(HAL_FLASH_Program(FLASH_TYPEPROGRAM_BYTE, write_addr, u->fw_chunk[i]) != HAL_OK) {
-            success = false;
-            break;
-        }
-    }   
+    bool is_chunk_saved = flash_write(FLASH_STAGING_ADDR + u->fw_bytes_received, u->fw_chunk, u->fw_chunk_length);
 
-    if(success) {
+    if(is_chunk_saved) {
         u->fw_bytes_received += u->fw_chunk_length;
         if(u->fw_bytes_received < u->fw_version_info.total_size) {
             u->state = UPDATER_START_SEND_GET_FW_CHUNK;
@@ -362,13 +355,7 @@ static void state_cpy_staging_to_app(Updater *u)
     }
 
     uint8_t *staging_bytes = (uint8_t *)FLASH_STAGING_ADDR;
-    bool success = true;
-    for(uint32_t i = 0; i < u->fw_bytes_received; i++) {
-        if(HAL_FLASH_Program(FLASH_TYPEPROGRAM_BYTE, FLASH_APP_ADDR + i, staging_bytes[i]) != HAL_OK) {
-            success = false;
-            break;
-        }
-    }
+    bool success = flash_write(FLASH_APP_ADDR, staging_bytes, u->fw_bytes_received);
 
     if(success) {
         updater_printf(u, "[UPDATER]: Copied staging to app.\r\n");
