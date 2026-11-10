@@ -32,7 +32,10 @@ static void ipd_callback(uint8_t *data, uint16_t length, void *context)
 {
     if(!context) return;
     SocketClient *client = context;
-    framer_feed_bytes(&client->framer, data, length);
+
+    if(!framer_feed_bytes(&client->framer, data, length)) {
+        framer_init(&client->framer);
+    }
 }
 
 static void set_connection_state(SocketClient *client, SocketConnectionState new_state)
