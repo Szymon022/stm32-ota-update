@@ -188,10 +188,10 @@ static void state_verify_fw_version(Updater *u)
     }
     
     if(!props.app_valid || props.fw_version < u->fw_version_info.version) {
-        updater_printf(u, "[UPDATER]: Needs update. Erasing staging\r\n");
+        updater_printf(u, "[UPDATER]: Needs update. Local version=%d. Server version=%d. Erasing staging\r\n", props.fw_version, u->fw_version_info.version);
         u->state = UPDATER_ERASE_STAGING;
     } else {
-        updater_printf(u, "[UPDATER]: Update not needed. Aborting update\r\n");
+        updater_printf(u, "[UPDATER]: Update not needed: Local version=%d. Server version=%d. [app_valid=%d]. Aborting update\r\n", props.fw_version, u->fw_version_info.version, props.app_valid);
         u->state = UPDATER_START_DISCONNECTING;
     }
 }

@@ -51,67 +51,34 @@ bool packet_create_data(Packet *packet, uint8_t *data, uint16_t length, uint8_t 
     return true;
 }
 
-static bool has_sync_bytes(const uint8_t *bytes, const uint16_t length, uint16_t *packet_start_idx, uint16_t *packet_sync_bytes)
+PacketParseResult packet_parse(uint8_t *bytes, uint16_t length, Packet *packet)
 {
-    if(!bytes || length < 2) return false;
+    if(!bytes || !packet) return PACKET_PARSE_INVALID;
+    if(length < 2) return PACKET_PARSE_INCOMPLETE;
 
-    bool found = false;
-    uint16_t i;
-    uint16_t sync_bytes;
-    for(i = 0; i < length - 1; i++) {
-        // sync_bytes = *(uint16_t *)(bytes + i);
-        sync_bytes = (uint16_t)(bytes[i] | ((uint16_t)bytes[i + 1] << 8));
-        if(sync_bytes == PACKET_SYNC_BYTES) {
-            found = true; 
-            break;
-        }
-    }
+    uint16_t sync = (uint16_t)(bytes[0] | ((uint16_t)bytes[1] << 8));
+    if(sync != PACKET_SYNC_BYTES) return PACKET_PARSE_INVALID;
 
-    if(found && packet_start_idx) {
-        *packet_start_idx = i;
-    }
+    if(length < PACKET_HEADER_BYTES) return PACKET_PARSE_INCOMPLETE;
 
-    if(found && packet_sync_bytes) {
-        *packet_sync_bytes = sync_bytes;
-    }
+    uint16_t data_length = (uint16_t)(bytes[4] | ((uint16_t)bytes[5] << 8));
+    if(data_length > PACKET_MAX_DATA_LENGTH) return PACKET_PARSE_INVALID;
 
-    return found;
+    uint16_t total_bytes = PACKET_HEADER_BYTES + data_length + PACKET_CRC_BYTES;
+    if(length < total_bytes) return PACKET_PARSE_INCOMPLETE;
+
+    packet->sync_bytes      = sync;
+    packet->type            = bytes[2];
+    packet->sequence_number = bytes[3];
+    packet->length          = data_length;
+    packet->data            = data_length > 0 ? &bytes[PACKET_HEADER_BYTES] : NULL;
+    packet->crc             = (uint16_t)(bytes[total_bytes - 2] | ((uint16_t)bytes[total_bytes - 1] << 8));
+    return PACKET_PARSE_OK;
 }
 
 bool packet_from_bytes(uint8_t *bytes, const uint16_t length, Packet *packet)
 {
-    if(!bytes || !packet || length < 8) return false;
-
-    uint16_t sync_bytes;
-    uint16_t read_idx = 0;
-
-    sync_bytes = (uint16_t)(bytes[0] | ((uint16_t)bytes[1] << 8));
-    if(sync_bytes != PACKET_SYNC_BYTES) return false; 
-    read_idx += sizeof(packet->sync_bytes);
-
-    uint8_t type = bytes[read_idx++];
-    uint8_t sequence_number = bytes[read_idx++];
-
-    uint16_t data_length = (uint16_t)bytes[read_idx] | ((uint16_t)bytes[read_idx + 1] << 8);
-    read_idx += sizeof(packet->length);
-
-    if(length < PACKET_HEADER_SIZE(packet) + data_length + sizeof(packet->crc)) {
-        return false;
-    }
-
-    uint8_t *data_start = data_length > 0 ? &bytes[read_idx] : NULL;
-    read_idx += data_length;
-
-    uint16_t crc = (uint16_t)bytes[read_idx] | ((uint16_t)bytes[read_idx + 1] << 8);
-
-    packet->sync_bytes = sync_bytes;
-    packet->type = type;
-    packet->sequence_number = sequence_number;
-    packet->length = data_length;
-    packet->data = data_start;
-    packet->crc = crc;
-
-    return true;
+    return packet_parse(bytes, length, packet) == PACKET_PARSE_OK;
 }
 
 bool packet_to_bytes(const Packet *packet, uint8_t *bytes, uint16_t max_length, uint16_t *length)
