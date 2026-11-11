@@ -1,11 +1,5 @@
 #include "crc.h"
 
-bool crc_verify(const uint8_t *data, const uint16_t length, const uint16_t crc)
-{
-    return crc_create(data, length) == crc;
-}
-
-// crc.c
 // CRC-16/CCITT-FALSE: poly 0x1021, init 0xFFFF, no reflection, no final XOR
 uint16_t crc16_update(uint16_t crc, const uint8_t *data, uint16_t length)
 {
@@ -21,7 +15,7 @@ uint16_t crc16_update(uint16_t crc, const uint8_t *data, uint16_t length)
     return crc;
 }
 
-uint16_t crc_create(const uint8_t *data, uint16_t length)
+uint16_t crc16_calc(const uint8_t *data, uint16_t length)
 {
     return crc16_update(CRC16_INIT, data, length);
 }
