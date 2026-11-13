@@ -11,6 +11,26 @@ void setUp() {
 void tearDown() {
 }
 
+void GIVEN_NULL_data_WHEN_parse_ready_status_called_THEN_false_returned()
+{
+    TEST_ASSERT_FALSE(parse_ready_status(NULL, 10));
+}
+
+void GIVEN_data_with_ready_WHEN_parse_ready_status_called_THEN_true_turned()
+{
+    uint8_t data[] = "ready\r\n";
+    TEST_ASSERT_TRUE(parse_ready_status(data, sizeof(data)));
+
+    uint8_t data2[] = "ERROR\r\n";
+    TEST_ASSERT_FALSE(parse_ready_status(data2, sizeof(data2)));
+}
+
+void GIVEN_prefixed_data_with_ready_WHEN_parse_ready_status_called_THEN_true_turned()
+{
+    uint8_t data[] = "prefixed\r\nready\r\n";
+    TEST_ASSERT_TRUE(parse_ready_status(data, sizeof(data)));
+}
+
 void GIVEN_NULL_data_WHEN_parse_at_status_called_THEN_false_returned()
 {
     AtStatus status;
@@ -264,6 +284,12 @@ void GIVEN_unknown_msg_WHEN_parse_bin_send_status_called_THEN_false_returned()
 
 int main() {
     UNITY_BEGIN();
+
+    printf("[parse_ready_status()]-------------------------------------\n");
+    RUN_TEST(GIVEN_NULL_data_WHEN_parse_ready_status_called_THEN_false_returned);
+    RUN_TEST(GIVEN_data_with_ready_WHEN_parse_ready_status_called_THEN_true_turned);
+    RUN_TEST(GIVEN_prefixed_data_with_ready_WHEN_parse_ready_status_called_THEN_true_turned);
+    printf("\n");
 
     printf("[parse_at_status()]----------------------------------------\n");
     RUN_TEST(GIVEN_NULL_data_WHEN_parse_at_status_called_THEN_false_returned);
