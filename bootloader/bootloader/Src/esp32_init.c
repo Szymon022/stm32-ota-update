@@ -1,8 +1,6 @@
 #include "esp32_init.h"
 #include "esp32.h"
-#include "stm32f446xx.h"
 #include "stm32f4xx_hal.h"
-#include "stm32f4xx_hal_gpio.h"
 #include "esp32_parsers.h"
 #include "uart.h"
 #include <stdio.h>
@@ -149,9 +147,11 @@ void espinit_tick(EspInit *init)
                 }
 
             }
-            if(HAL_GetTick() - init->last_reset_time_ms >= 10000) {
+
+            if(init->state == ESP_INIT_WAIT_RESET && HAL_GetTick() - init->last_reset_time_ms >= 10000) {
                 init->state = ESP_INIT_ERROR;
             }
+
             break;
         }
 
