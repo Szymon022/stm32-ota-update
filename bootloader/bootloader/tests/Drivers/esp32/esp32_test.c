@@ -268,11 +268,9 @@ void GIVEN_uart_has_bytes_WHEN_esp32_tick_called_THEN_reads_uart_AND_updates_act
 
     TEST_ASSERT_EQUAL(ESP32_IDLE, esp.state);
 
-    uint8_t *read_ptr = uart_read_fake.arg1_val;
     uint16_t read_length = uart_read_fake.arg2_val;
 
-    TEST_ASSERT_EQUAL_PTR(esp.response_buffer, read_ptr);
-    TEST_ASSERT_EQUAL(ESP32_MAX_BUFFER_SIZE - 1, read_length);
+    TEST_ASSERT_EQUAL(64, read_length);
     TEST_ASSERT_EQUAL(8, esp.response_length);
     TEST_ASSERT_EQUAL_UINT8_ARRAY(uart_data, esp.response_buffer, sizeof(uart_data));
     TEST_ASSERT_EQUAL(1000, esp.last_uart_activity_ms);
@@ -280,7 +278,7 @@ void GIVEN_uart_has_bytes_WHEN_esp32_tick_called_THEN_reads_uart_AND_updates_act
     TEST_ASSERT_EQUAL(0, spy_network_callback_fake.call_count);
 }
 
-void GIVEN_uart_has_bytes_WHEN_esp32_tick_called_THEN_reads_uart_bytes_until_buffer_full()
+void GIVEN_uart_has_bytes_WHEN_esp32_tick_called_THEN_oldest_bytes_dropped_when_buffer_full()
 {
     uint8_t uart_data[] = "cafebabe";
     for(uint16_t i = 0; i < sizeof(uart_data) - 1; i++) {
@@ -296,13 +294,11 @@ void GIVEN_uart_has_bytes_WHEN_esp32_tick_called_THEN_reads_uart_bytes_until_buf
 
     TEST_ASSERT_EQUAL(ESP32_IDLE, esp.state);
 
-    uint8_t *read_ptr = uart_read_fake.arg1_val;
     uint16_t read_length = uart_read_fake.arg2_val;
 
-    TEST_ASSERT_EQUAL_PTR(&esp.response_buffer[252], read_ptr);
-    TEST_ASSERT_EQUAL(3, read_length);
+    TEST_ASSERT_EQUAL(64, read_length);
     TEST_ASSERT_EQUAL(255, esp.response_length);
-    TEST_ASSERT_EQUAL_UINT8_ARRAY(uart_data, &esp.response_buffer[252], 3);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(&uart_data[5], &esp.response_buffer[252], 3);
     TEST_ASSERT_EQUAL(5000, esp.last_uart_activity_ms);
     TEST_ASSERT_EQUAL(0, spy_ipd_callback_fake.call_count);
     TEST_ASSERT_EQUAL(0, spy_network_callback_fake.call_count);
@@ -325,11 +321,9 @@ void GIVEN_uart_has_ipd_msg_bytes_WHEN_esp32_tick_called_THEN_ipd_consumed_AND_c
 
     TEST_ASSERT_EQUAL(ESP32_IDLE, esp.state);
 
-    uint8_t *read_ptr = uart_read_fake.arg1_val;
     uint16_t read_length = uart_read_fake.arg2_val;
 
-    TEST_ASSERT_EQUAL_PTR(&esp.response_buffer[8], read_ptr);
-    TEST_ASSERT_EQUAL(247, read_length);
+    TEST_ASSERT_EQUAL(64, read_length);
     TEST_ASSERT_EQUAL(8, esp.response_length);
     TEST_ASSERT_EQUAL_UINT8_ARRAY("cafebabe", esp.response_buffer, esp.response_length);
     TEST_ASSERT_EQUAL(5000, esp.last_uart_activity_ms);
@@ -360,11 +354,9 @@ void GIVEN_uart_has_network_msg_bytes_WHEN_esp32_tick_called_THEN_network_event_
 
     TEST_ASSERT_EQUAL(ESP32_IDLE, esp.state);
 
-    uint8_t *read_ptr = uart_read_fake.arg1_val;
     uint16_t read_length = uart_read_fake.arg2_val;
 
-    TEST_ASSERT_EQUAL_PTR(&esp.response_buffer[8], read_ptr);
-    TEST_ASSERT_EQUAL(247, read_length);
+    TEST_ASSERT_EQUAL(64, read_length);
     TEST_ASSERT_EQUAL(8, esp.response_length);
     TEST_ASSERT_EQUAL_UINT8_ARRAY("cafebabe", esp.response_buffer, esp.response_length);
     TEST_ASSERT_EQUAL(5000, esp.last_uart_activity_ms);
@@ -392,11 +384,9 @@ void GIVEN_uart_has_multiple_events_WHEN_esp32_tick_called_THEN_all_events_consu
 
     TEST_ASSERT_EQUAL(ESP32_IDLE, esp.state);
 
-    uint8_t *read_ptr = uart_read_fake.arg1_val;
     uint16_t read_length = uart_read_fake.arg2_val;
 
-    TEST_ASSERT_EQUAL_PTR(&esp.response_buffer[8], read_ptr);
-    TEST_ASSERT_EQUAL(247, read_length);
+    TEST_ASSERT_EQUAL(64, read_length);
     TEST_ASSERT_EQUAL(12, esp.response_length);
     TEST_ASSERT_EQUAL_UINT8_ARRAY("cafebabeOK\r\n", esp.response_buffer, esp.response_length);
     TEST_ASSERT_EQUAL(5000, esp.last_uart_activity_ms);
@@ -780,8 +770,7 @@ void GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_at_response_parsed_T
     TEST_ASSERT_EQUAL_UINT8_ARRAY(at_ok, at_response, 4);
 
     //uart_read parameters
-    TEST_ASSERT_EQUAL_PTR(esp.response_buffer, uart_read_fake.arg1_val);
-    TEST_ASSERT_EQUAL(ESP32_MAX_BUFFER_SIZE - 1, uart_read_fake.arg2_val);
+    TEST_ASSERT_EQUAL(64, uart_read_fake.arg2_val);
 }
 
 void GIVEN_ESP32_RECEIVING_state_WHEN_esp32_tick_called_AND_at_response_not_parsed_THEN_state_stays_the_same(void)
@@ -1114,8 +1103,7 @@ void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_prompt_rece
     TEST_ASSERT_EQUAL(2000, esp.last_uart_activity_ms);
     TEST_ASSERT_EQUAL(0, spy_at_callback_fake.call_count);
 
-    TEST_ASSERT_EQUAL_PTR(esp.response_buffer, uart_read_fake.arg1_val);
-    TEST_ASSERT_EQUAL(ESP32_MAX_BUFFER_SIZE - 1, uart_read_fake.arg2_val);
+    TEST_ASSERT_EQUAL(64, uart_read_fake.arg2_val);
 }
 
 void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_error_received_THEN_transitions_to_ESP32_IDLE_AND_at_callback_fired_with_error(void)
@@ -1146,8 +1134,7 @@ void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_error_recei
     TEST_ASSERT_EQUAL(0, spy_at_callback_fake.arg2_val);
     TEST_ASSERT_EQUAL_PTR((void *)0x1234, spy_at_callback_fake.arg3_val);
 
-    TEST_ASSERT_EQUAL_PTR(esp.response_buffer, uart_read_fake.arg1_val);
-    TEST_ASSERT_EQUAL(ESP32_MAX_BUFFER_SIZE - 1, uart_read_fake.arg2_val);
+    TEST_ASSERT_EQUAL(64, uart_read_fake.arg2_val);
 }
 
 void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_prompt_not_parsed_THEN_state_stays_the_same(void)
@@ -1174,8 +1161,7 @@ void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_prompt_not_
     TEST_ASSERT_EQUAL(2000, esp.last_uart_activity_ms);
     TEST_ASSERT_EQUAL(0, spy_at_callback_fake.call_count);
 
-    TEST_ASSERT_EQUAL_PTR(esp.response_buffer, uart_read_fake.arg1_val);
-    TEST_ASSERT_EQUAL(ESP32_MAX_BUFFER_SIZE - 1, uart_read_fake.arg2_val);
+    TEST_ASSERT_EQUAL(64, uart_read_fake.arg2_val);
 }
 
 void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_response_buffer_overflow_THEN_response_buffer_resets_AND_at_callback_fired(void)
@@ -1207,8 +1193,7 @@ void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_response_bu
     TEST_ASSERT_EQUAL(0, spy_at_callback_fake.arg2_val);
     TEST_ASSERT_EQUAL_PTR((void *)0x5678, spy_at_callback_fake.arg3_val);
 
-    TEST_ASSERT_EQUAL_PTR(&esp.response_buffer[254], uart_read_fake.arg1_val);
-    TEST_ASSERT_EQUAL(1, uart_read_fake.arg2_val);
+    TEST_ASSERT_EQUAL(64, uart_read_fake.arg2_val);
 }
 
 void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_bytes_not_read_AND_timeout_not_reached_THEN_state_stays_the_same(void)
@@ -1229,8 +1214,7 @@ void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_bytes_not_r
     TEST_ASSERT_EQUAL(1000, esp.last_uart_activity_ms);
     TEST_ASSERT_EQUAL(0, spy_at_callback_fake.call_count);
 
-    TEST_ASSERT_EQUAL_PTR(&esp.response_buffer[3], uart_read_fake.arg1_val);
-    TEST_ASSERT_EQUAL(252, uart_read_fake.arg2_val);
+    TEST_ASSERT_EQUAL(64, uart_read_fake.arg2_val);
 }
 
 void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_bytes_not_read_AND_timeout_reached_THEN_response_buffer_resets_AND_at_callback_fired(void)
@@ -1256,8 +1240,7 @@ void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_bytes_not_r
     TEST_ASSERT_EQUAL(0, spy_at_callback_fake.arg2_val);
     TEST_ASSERT_EQUAL_PTR((void *)0xDEAD, spy_at_callback_fake.arg3_val);
 
-    TEST_ASSERT_EQUAL_PTR(&esp.response_buffer[5], uart_read_fake.arg1_val);
-    TEST_ASSERT_EQUAL(250, uart_read_fake.arg2_val);
+    TEST_ASSERT_EQUAL(64, uart_read_fake.arg2_val);
 }
 
 void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_buffer_reaches_max_AND_prompt_valid_THEN_prompt_parsed_successfully(void)
@@ -1287,8 +1270,7 @@ void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_buffer_reac
     TEST_ASSERT_EQUAL(0, uart_flush_fake.call_count);
     TEST_ASSERT_EQUAL(0, spy_at_callback_fake.call_count);
 
-    TEST_ASSERT_EQUAL_PTR(&esp.response_buffer[248], uart_read_fake.arg1_val);
-    TEST_ASSERT_EQUAL(7, uart_read_fake.arg2_val);
+    TEST_ASSERT_EQUAL(64, uart_read_fake.arg2_val);
 }
 
 void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_buffer_reaches_max_AND_error_valid_THEN_error_parsed_successfully(void)
@@ -1319,11 +1301,10 @@ void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_buffer_reac
     TEST_ASSERT_EQUAL(ESP32_ERROR, spy_at_callback_fake.arg0_val);
     TEST_ASSERT_EQUAL_PTR((void *)0xABCD, spy_at_callback_fake.arg3_val);
 
-    TEST_ASSERT_EQUAL_PTR(&esp.response_buffer[248], uart_read_fake.arg1_val);
-    TEST_ASSERT_EQUAL(7, uart_read_fake.arg2_val);
+    TEST_ASSERT_EQUAL(64, uart_read_fake.arg2_val);
 }
 
-void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_buffer_already_full_AND_no_read_THEN_overflow_fires_without_timeout(void)
+void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_buffer_already_full_THEN_overflow_fires_without_timeout(void)
 {
     memset(esp.response_buffer, 'Z', 255);
     esp.response_length = 255;
@@ -1350,8 +1331,6 @@ void GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_buffer_alre
     TEST_ASSERT_NULL(spy_at_callback_fake.arg1_val);
     TEST_ASSERT_EQUAL(0, spy_at_callback_fake.arg2_val);
     TEST_ASSERT_EQUAL_PTR((void *)0x9999, spy_at_callback_fake.arg3_val);
-
-    TEST_ASSERT_EQUAL(0, uart_read_fake.call_count);
 }
 
 void GIVEN_ESP32_SENDING_BIN_state_WHEN_esp32_tick_called_AND_whole_payload_written_THEN_transitions_to_ESP32_RECEIVING_BIN_SEND_STATUS_AND_last_activity_updated(void)
@@ -1536,8 +1515,7 @@ void GIVEN_ESP32_RECEIVING_BIN_SEND_STATUS_state_WHEN_esp32_tick_called_AND_send
     TEST_ASSERT_EQUAL(0, spy_at_callback_fake.arg2_val);
     TEST_ASSERT_EQUAL_PTR((void *)0x1234, spy_at_callback_fake.arg3_val);
 
-    TEST_ASSERT_EQUAL_PTR(esp.response_buffer, uart_read_fake.arg1_val);
-    TEST_ASSERT_EQUAL(ESP32_MAX_BUFFER_SIZE - 1, uart_read_fake.arg2_val);
+    TEST_ASSERT_EQUAL(64, uart_read_fake.arg2_val);
 }
 
 void GIVEN_ESP32_RECEIVING_BIN_SEND_STATUS_state_WHEN_esp32_tick_called_AND_error_received_THEN_transitions_to_ESP32_IDLE_AND_at_callback_fired_with_error(void)
@@ -1780,7 +1758,7 @@ int main() {
     printf("Consuming IPDs and network events on tick\n");
     RUN_TEST(GIVEN_NULL_pointer_WHEN_esp32_tick_called_THEN_returns_safely_without_crash);
     RUN_TEST(GIVEN_uart_has_bytes_WHEN_esp32_tick_called_THEN_reads_uart_AND_updates_activity_timestamp);
-    RUN_TEST(GIVEN_uart_has_bytes_WHEN_esp32_tick_called_THEN_reads_uart_bytes_until_buffer_full);
+    RUN_TEST(GIVEN_uart_has_bytes_WHEN_esp32_tick_called_THEN_oldest_bytes_dropped_when_buffer_full);
     RUN_TEST(GIVEN_uart_has_ipd_msg_bytes_WHEN_esp32_tick_called_THEN_ipd_consumed_AND_callback_invoked);
     RUN_TEST(GIVEN_uart_has_network_msg_bytes_WHEN_esp32_tick_called_THEN_network_event_consumed_AND_callback_fired);
     RUN_TEST(GIVEN_uart_has_multiple_events_WHEN_esp32_tick_called_THEN_all_events_consumed_AND_callback_fired);
@@ -1827,7 +1805,7 @@ int main() {
     RUN_TEST(GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_response_buffer_overflow_THEN_response_buffer_resets_AND_at_callback_fired);
     RUN_TEST(GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_buffer_reaches_max_AND_prompt_valid_THEN_prompt_parsed_successfully);
     RUN_TEST(GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_buffer_reaches_max_AND_error_valid_THEN_error_parsed_successfully);
-    RUN_TEST(GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_buffer_already_full_AND_no_read_THEN_overflow_fires_without_timeout);
+    RUN_TEST(GIVEN_ESP32_WAITING_FOR_PROMPT_state_WHEN_esp32_tick_called_AND_buffer_already_full_THEN_overflow_fires_without_timeout);
 
     printf("Handling ESP32_SENDING_BIN state\n");
     RUN_TEST(GIVEN_ESP32_SENDING_BIN_state_WHEN_esp32_tick_called_AND_whole_payload_written_THEN_transitions_to_ESP32_RECEIVING_BIN_SEND_STATUS_AND_last_activity_updated);
