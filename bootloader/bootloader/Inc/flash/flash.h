@@ -31,4 +31,9 @@ extern uint8_t flash_app[FLASH_APP_LEN];
 
 #endif // TEST
 
+/*
+ * Requires unlocked flash with HAL_Unlock(). Doesn't lock the flash after finished work.
+ */
+bool flash_write(uint32_t addr, const uint8_t *data, uint32_t length);
+
 #endif //FLASH_H

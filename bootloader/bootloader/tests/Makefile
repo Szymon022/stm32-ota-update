@@ -64,6 +64,7 @@ TEST_TARGETS = $(ESP32_PARSERS_BIN) \
 
 ##### packet.c tests #####
 PACKET_TEST_SOURCES = ./protocol/packet_test.c \
+						$(SRC_DIR)/protocol/crc.c \
 						$(SRC_DIR)/protocol/packet.c
 
 PACKET_BIN = $(OUTPUT_DIR)/packet_test

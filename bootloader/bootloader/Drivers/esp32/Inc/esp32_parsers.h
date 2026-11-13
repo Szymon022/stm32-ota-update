@@ -19,6 +19,7 @@ typedef enum {
     AT_TCP_CLOSED
 } AtNetworkEvent;
 
+bool parse_ready_status(uint8_t *data, uint16_t length);
 bool parse_at_status(uint8_t *data, uint16_t length, AtStatus *status, uint16_t *response_length);
 bool parse_prompt_status(uint8_t *data, uint16_t length, AtStatus *status, uint16_t *response_length);
 bool parse_bin_send_status(uint8_t *data, uint16_t length, AtStatus *status, uint16_t *response_length); 

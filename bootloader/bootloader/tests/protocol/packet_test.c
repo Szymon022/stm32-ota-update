@@ -1,18 +1,10 @@
 #include "packet_defs.h"
 #include "unity.h"
 #include "packet.h"
-#include "fff.h"
-#include "crc.h"
+#include "unity_internals.h"
 #include <stdio.h>
 
-DEFINE_FFF_GLOBALS
-
-FAKE_VALUE_FUNC(bool, crc_verify, const uint8_t *, const uint16_t, const uint16_t);
-FAKE_VALUE_FUNC(uint16_t, crc_create, const uint8_t *, const uint16_t);
-
 void setUp() {
-    RESET_FAKE(crc_verify);
-    RESET_FAKE(crc_create);
 }
 
 void tearDown() {
@@ -24,8 +16,6 @@ void GIVEN_NULL_packet_WHEN_packet_create_status_called_THEN_false_returned() {
 }
 
 void WHEN_packet_create_status_called_THEN_packet_with_empty_data_field_created() {
-    crc_create_fake.return_val = 0xcafe;
-
     Packet packet;
     bool is_success = packet_create_status(&packet, RESEND, 0);
 
@@ -34,25 +24,7 @@ void WHEN_packet_create_status_called_THEN_packet_with_empty_data_field_created(
     TEST_ASSERT_EQUAL(RESEND, packet.type);
     TEST_ASSERT_EQUAL_UINT16(0, packet.length);
     TEST_ASSERT_EQUAL_PTR(NULL, packet.data);
-    TEST_ASSERT_EQUAL(0xcafe, packet.crc);
-}
-
-void WHEN_packet_create_status_called_THEN_crc_calculated_for_all_fields_except_crc_field_itsels() {
-    crc_create_fake.return_val = 0xcafe;
-
-    Packet packet;
-    bool is_success = packet_create_status(&packet, RESEND, 0);
-
-    TEST_ASSERT_TRUE(is_success);
-    const uint8_t *crc_bytes = crc_create_fake.arg0_val;
-    uint16_t crc_length = crc_create_fake.arg1_val;
-
-    uint8_t bytes[256];
-    uint16_t length;
-    packet_to_bytes(&packet, bytes, 256, &length);
-
-    TEST_ASSERT_EQUAL_UINT16(length - 2, crc_length);
-    TEST_ASSERT_EQUAL_UINT8_ARRAY(bytes, crc_bytes, length - 2);
+    TEST_ASSERT_EQUAL(0x27fb, packet.crc);
 }
 
 void GIVEN_invalid_inputs_WHEN_packet_create_data_called_THEN_false_returned() {
@@ -65,8 +37,6 @@ void GIVEN_invalid_inputs_WHEN_packet_create_data_called_THEN_false_returned() {
 }
 
 void WHEN_packet_create_data_called_THEN_packet_with_data_field_filled_created() {
-    crc_create_fake.return_val = 0xcafe;
-
     Packet packet;
     bool is_success = packet_create_data(&packet, (uint8_t *)"data", 4, 0);
 
@@ -75,27 +45,7 @@ void WHEN_packet_create_data_called_THEN_packet_with_data_field_filled_created()
     TEST_ASSERT_EQUAL(DATA, packet.type);
     TEST_ASSERT_EQUAL_UINT16(4, packet.length);
     TEST_ASSERT_EQUAL_UINT8_ARRAY((uint8_t *)"data", packet.data, 4);
-    TEST_ASSERT_EQUAL_UINT16(0xcafe, packet.crc);
-}
-
-void WHEN_packet_create_data_called_THEN_crc_calculated_from_all_fields_except_crc_field_itself() {
-    crc_create_fake.return_val = 0xcafe;
-
-    Packet packet;
-    bool is_success = packet_create_data(&packet, (uint8_t *)"data", 4, 0);
-
-    TEST_ASSERT_TRUE(is_success);
-
-    const uint8_t *crc_bytes = crc_create_fake.arg0_val;
-    uint16_t crc_length = crc_create_fake.arg1_val;
-
-    uint8_t bytes[256];
-    uint16_t length;
-    packet_to_bytes(&packet, bytes, 256, &length);
-
-    // compare actual bytes used to calculate crc
-    TEST_ASSERT_EQUAL_UINT8_ARRAY(bytes, crc_bytes, length - 2);
-    TEST_ASSERT_EQUAL_UINT16(length - 2, crc_length);
+    TEST_ASSERT_EQUAL_UINT16(0x7ba5, packet.crc);
 }
 
 void GIVEN_NULL_bytes_WHEN_packet_from_bytes_called_THEN_false_returned() {
@@ -134,7 +84,6 @@ void GIVEN_length_different_than_actual_data_length_WHEN_packet_from_bytes_calle
     };
 
     Packet packet;
-
     TEST_ASSERT_FALSE(packet_from_bytes(bytes, sizeof(bytes), &packet));
 }
 
@@ -397,16 +346,34 @@ void GIVEN_packet_WHEN_packet_get_type_called_THEN_valid_type_returned() {
 }
 
 void GIVEN_packet_WHEN_packet_verify_crc_called_THEN_true_returned() {
-    Packet packet = (Packet) {
-        .type = 0,
-        .length = 0,
-        .data = NULL,
-        .crc = 0x1234
-    };
+    Packet packet;
+    packet_create_status(&packet, RESEND, 0);
 
-    crc_verify_fake.return_val = true;
-
+    TEST_ASSERT_EQUAL(0x27fb, packet.crc);
     TEST_ASSERT_TRUE(packet_verify_crc(&packet));
+}
+
+void GIVEN_DATA_packet_WHEN_packet_verify_crc_called_THEN_true_returned() {
+    uint8_t data[] = { 0xca, 0xfe, 0xba, 0xbe };
+    Packet packet;
+    packet_create_data(&packet, data, sizeof(data), 0);
+
+    TEST_ASSERT_EQUAL(0x6848, packet.crc);
+    TEST_ASSERT_TRUE(packet_verify_crc(&packet));
+}
+
+void GIVEN_DATA_packet_WHEN_data_byte_mismatch_AND_packet_verify_crc_called_THEN_false_returned()
+{
+    uint8_t data[] = { 0xca, 0xfe, 0xba, 0xbe };
+    Packet packet;
+    packet_create_data(&packet, data, sizeof(data), 0);
+
+    TEST_ASSERT_EQUAL(0x6848, packet.crc);
+
+    data[1] = 0xca;
+
+    TEST_ASSERT_EQUAL(0x6848, packet.crc);
+    TEST_ASSERT_FALSE(packet_verify_crc(&packet));
 }
 
 int main() {
@@ -415,13 +382,11 @@ int main() {
     printf("[packet_create_status()]-----------------------------------------\n");
     RUN_TEST(GIVEN_NULL_packet_WHEN_packet_create_status_called_THEN_false_returned);
     RUN_TEST(WHEN_packet_create_status_called_THEN_packet_with_empty_data_field_created);
-    RUN_TEST(WHEN_packet_create_status_called_THEN_crc_calculated_for_all_fields_except_crc_field_itsels);
     printf("\n");
 
     printf("[packet_create_data()]-----------------------------------------------\n");
     RUN_TEST(GIVEN_invalid_inputs_WHEN_packet_create_data_called_THEN_false_returned);
     RUN_TEST(WHEN_packet_create_data_called_THEN_packet_with_data_field_filled_created);
-    RUN_TEST(WHEN_packet_create_data_called_THEN_crc_calculated_from_all_fields_except_crc_field_itself);
     printf("\n");
 
     printf("[packet_from_bytes()]-------------------------------------------------\n");
@@ -455,6 +420,8 @@ int main() {
 
     printf("[packet_verify_crc()]----------------------------------------\n");
     RUN_TEST(GIVEN_packet_WHEN_packet_verify_crc_called_THEN_true_returned);
+    RUN_TEST(GIVEN_DATA_packet_WHEN_packet_verify_crc_called_THEN_true_returned);
+    RUN_TEST(GIVEN_DATA_packet_WHEN_data_byte_mismatch_AND_packet_verify_crc_called_THEN_false_returned);
     printf("\n");
 
     return UNITY_END();

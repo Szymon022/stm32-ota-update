@@ -9,12 +9,12 @@
 #include <string.h>
 
 #define AT_TCP_CONNECT(ip, port) "AT+CIPSTART=\"TCP\",\"%s\",%s\r\n", (ip), (port)
-#define AT_TCP_CLOSE "AT+CIPCLOSE=0\r\n"
+#define AT_TCP_CLOSE "AT+CIPCLOSE\r\n"
 #define AT_TCP_CLOSE_LENGTH (sizeof(AT_TCP_CLOSE) - 1)
 
-static void socket_reset_session(SocketClient *client)
+static bool socket_reset_session(SocketClient *client)
 {
-    framer_init(&client->framer);
+    if(!client || !framer_init(&client->framer)) return false;;
 
     client->sequence_number = 0;
     client->last_received_sequence_number = -1;
@@ -26,13 +26,17 @@ static void socket_reset_session(SocketClient *client)
     memset(&client->received_packet, 0, sizeof(client->received_packet));
 
     client->state = SOCKET_IDLE;
+    return true;
 }
 
 static void ipd_callback(uint8_t *data, uint16_t length, void *context)
 {
     if(!context) return;
     SocketClient *client = context;
-    framer_feed_bytes(&client->framer, data, length);
+
+    if(!framer_feed_bytes(&client->framer, data, length)) {
+        framer_init(&client->framer);
+    }
 }
 
 static void set_connection_state(SocketClient *client, SocketConnectionState new_state)
@@ -42,22 +46,22 @@ static void set_connection_state(SocketClient *client, SocketConnectionState new
     if(client->connection_state != new_state) {
         client->connection_state = new_state;
 
-        if(new_state == SOCKET_DISCONNECTED) {
+        if(new_state == SOCKET_CONNECTED) {
+            esp32_reset_rx(client->esp32);
+            socket_reset_session(client);
+            if(client->connection_callback) {
+                client->connection_callback(true, client->context);
+            }
+        } else if(new_state == SOCKET_DISCONNECTED) {
             bool is_sending = client->state != SOCKET_IDLE && client->state != SOCKET_PROCESSING_RECEIVED_PACKET;
             if(is_sending && client->send_callback) {
                 client->send_callback(SOCKET_STATUS_ERROR, client->context);
                 client->send_callback = NULL;
             }
             client->state = SOCKET_IDLE;
-        }
-
-        if(!client->connection_callback) return;
-        if(new_state == SOCKET_CONNECTED) {
-            esp32_reset_rx(client->esp32);
-            socket_reset_session(client);
-            client->connection_callback(true, client->context);
-        } else if(new_state == SOCKET_DISCONNECTED) {
-            client->connection_callback(false, client->context);
+            if(client->connection_callback) {
+                client->connection_callback(false, client->context);
+            }
         }
     }
 }
@@ -94,11 +98,11 @@ static void on_disconnect_response(Esp32Status status, uint8_t *response, uint16
     if(!context) return;
     SocketClient *client = context;
 
-    // ESP32_ERROR -> closing closed connection
-    // ESP32_OK -> disconnected
-    // ESP32_OVERFLOW -> assume disconected
-    // ESP32_TIEOUT -> esp32 is disconnected anyway
-    set_connection_state(client, SOCKET_DISCONNECTED);
+    if(status == ESP32_OK) {
+        set_connection_state(client, SOCKET_DISCONNECTED);
+    } else {
+        client->connection_state = SOCKET_CONNECTED;
+    }
 }
 
 static void on_send(Esp32Status status, uint8_t *data, uint16_t length, void *context)
@@ -147,7 +151,7 @@ bool socket_init(SocketClient *client, Esp32 *esp32, SocketConnectionCallback co
 {
     if(!client || !esp32) return false;
 
-    if(!framer_init(&client->framer)) return false;
+    if(!socket_reset_session(client)) return false;
 
     client->esp32 = esp32;
     client->esp32->ipd_callback = ipd_callback;
@@ -157,17 +161,6 @@ bool socket_init(SocketClient *client, Esp32 *esp32, SocketConnectionCallback co
     client->context = context;
     client->connection_callback = conenction_callback;
     client->data_callback = data_callback;
-
-    client->sequence_number = 0;
-    client->last_received_sequence_number = -1;
-    client->last_send_sequence_number = -1;
-    client->send_length = 0;
-    memset(&client->received_packet, 0, sizeof(client->received_packet));
-
-    client->send_callback = NULL;
-    client->status_length = 0;
-
-    client->resend_counter = 0;
 
     client->connection_state = SOCKET_DISCONNECTED;
     client->state = SOCKET_IDLE;
@@ -249,7 +242,7 @@ static void handle_connected_state(SocketClient *client)
             bool is_crc_valid = packet_verify_crc(packet);
 
             if(!is_crc_valid || (is_crc_valid && packet->type == RESEND)) {
-                if(client->resend_counter > MAX_RESEND_COUNT) {
+                if(client->resend_counter >= MAX_RESEND_COUNT) {
                     if(client->send_callback) {
                         client->send_callback(SOCKET_STATUS_TIMEOUT, client->context);
                         client->send_callback = NULL;

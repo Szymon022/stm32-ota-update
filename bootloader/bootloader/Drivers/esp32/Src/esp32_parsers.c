@@ -8,6 +8,7 @@ static const uint8_t OK[]       = "OK\r\n";
 static const uint8_t SEND_OK[]  = "SEND OK\r\n";
 static const uint8_t ERROR[]    = "ERROR\r\n";
 static const uint8_t PROMPT[]   = "OK\r\n\r\n>";
+static const uint8_t READY[]    = "ready\r\n";
 
 static const uint8_t WIFI_CONNECTED[]   = "WIFI CONNECTED\r\n";
 static const uint8_t WIFI_GOT_IP[]      = "WIFI GOT IP\r\n";
@@ -21,11 +22,12 @@ static const uint8_t TCP_CLOSED[]       = "CLOSED\r\n";
 #define ERROR_LEN   sizeof(ERROR) - 1
 #define PROMPT_LEN  sizeof(PROMPT) - 1
 
-#define WIFI_CONNECTED_LEN  sizeof(WIFI_CONNECTED) - 1
-#define WIFI_GOT_IP_LEN     sizeof(WIFI_GOT_IP) - 1
-#define WIFI_DISCONNECT_LEN sizeof(WIFI_DISCONNECT) - 1 
-#define TCP_CONNECTED_LEN   sizeof(TCP_CONNECTED) - 1
-#define TCP_CLOSED_LEN      sizeof(TCP_CLOSED) - 1
+#define WIFI_CONNECTED_LEN  (sizeof(WIFI_CONNECTED) - 1)
+#define WIFI_GOT_IP_LEN     (sizeof(WIFI_GOT_IP) - 1)
+#define WIFI_DISCONNECT_LEN (sizeof(WIFI_DISCONNECT) - 1) 
+#define TCP_CONNECTED_LEN   (sizeof(TCP_CONNECTED) - 1)
+#define TCP_CLOSED_LEN      (sizeof(TCP_CLOSED) - 1)
+#define READY_LEN           (sizeof(READY) - 1)
  
 
 static bool find(uint8_t *heystack, uint16_t heystack_length, const uint8_t *needle, uint16_t needle_len, uint16_t *response_start_idx)
@@ -41,6 +43,11 @@ static bool find(uint8_t *heystack, uint16_t heystack_length, const uint8_t *nee
     }
 
     return false;
+}
+
+bool parse_ready_status(uint8_t *data, uint16_t length)
+{
+    return find(data, length, READY, READY_LEN, NULL);
 }
 
 bool parse_at_status(uint8_t *data, uint16_t length, AtStatus *status, uint16_t *consumed_length)
