@@ -12,9 +12,9 @@
 #define AT_TCP_CLOSE "AT+CIPCLOSE\r\n"
 #define AT_TCP_CLOSE_LENGTH (sizeof(AT_TCP_CLOSE) - 1)
 
-static void socket_reset_session(SocketClient *client)
+static bool socket_reset_session(SocketClient *client)
 {
-    framer_init(&client->framer);
+    if(!client || !framer_init(&client->framer)) return false;;
 
     client->sequence_number = 0;
     client->last_received_sequence_number = -1;
@@ -26,6 +26,7 @@ static void socket_reset_session(SocketClient *client)
     memset(&client->received_packet, 0, sizeof(client->received_packet));
 
     client->state = SOCKET_IDLE;
+    return true;
 }
 
 static void ipd_callback(uint8_t *data, uint16_t length, void *context)
@@ -150,8 +151,7 @@ bool socket_init(SocketClient *client, Esp32 *esp32, SocketConnectionCallback co
 {
     if(!client || !esp32) return false;
 
-    socket_reset_session(client);
-    if(!framer_init(&client->framer)) return false;
+    if(!socket_reset_session(client)) return false;
 
     client->esp32 = esp32;
     client->esp32->ipd_callback = ipd_callback;

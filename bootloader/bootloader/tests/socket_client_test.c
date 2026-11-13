@@ -11,6 +11,8 @@ FAKE_VALUE_FUNC(uint32_t, HAL_GetTick);
 FAKE_VOID_FUNC(esp32_tick, Esp32 *);
 FAKE_VALUE_FUNC(Esp32TaskStatus, esp32_send_at_command_async, Esp32 *, uint8_t *, uint16_t, Esp32AtCallback, uint32_t);
 FAKE_VALUE_FUNC(Esp32TaskStatus, esp32_send_binary_async, Esp32 *, uint8_t *, uint16_t, Esp32AtCallback, uint32_t);
+FAKE_VOID_FUNC(esp32_reset_rx, Esp32 *);
+
 
 FAKE_VALUE_FUNC(bool, framer_init, Framer *);
 FAKE_VALUE_FUNC(bool, framer_feed_bytes, Framer *, uint8_t *, uint16_t);
@@ -38,6 +40,7 @@ void setUp(void)
     RESET_FAKE(esp32_tick);
     RESET_FAKE(esp32_send_at_command_async);
     RESET_FAKE(esp32_send_binary_async);
+    RESET_FAKE(esp32_reset_rx);
     RESET_FAKE(framer_init);
     RESET_FAKE(framer_feed_bytes);
     RESET_FAKE(framer_get_packet);
@@ -136,7 +139,7 @@ void GIVEN_NULL_ptrs_WHEN_socket_connect_called_THEN_SOCKET_TASK_REJECTED_return
     TEST_ASSERT_EQUAL(0, esp32_send_at_command_async_fake.call_count);
 }
 
-void GIVEN_client_in_invalid_state_WHEN_socket_connect_called_THEN_SOCKET_TASK_REJECTED_returned(void)
+void GIVEN_client_in_invalid_state_WHEN_socket_connect_called_THEN_SOCKET_TASK_BUSY_returned(void)
 {
     socket_init(&client, &dummy_esp32, spy_connection_callback, spy_data_callback, NULL);
 
@@ -145,7 +148,7 @@ void GIVEN_client_in_invalid_state_WHEN_socket_connect_called_THEN_SOCKET_TASK_R
 
     SocketTaskStatus res = socket_connect(&client, "192.168.1.10", "5000");
 
-    TEST_ASSERT_EQUAL(SOCKET_TASK_REJECTED, res);
+    TEST_ASSERT_EQUAL(SOCKET_TASK_BUSY, res);
     TEST_ASSERT_EQUAL(SOCKET_DISCONNECTED, client.connection_state);
     TEST_ASSERT_EQUAL(0, esp32_send_at_command_async_fake.call_count);
 }
@@ -300,7 +303,7 @@ void GIVEN_client_sending_WHEN_disconnected_THEN_send_callback_aborted_with_ERRO
     TEST_ASSERT_FALSE(spy_connection_callback_fake.arg0_val);
 }
 
-void GIVEN_SOCKET_DISCONNECTING_state_WHEN_on_disconnect_response_invoked_with_error_THEN_still_transitions_to_DISCONNECTED(void)
+void GIVEN_SOCKET_DISCONNECTING_state_WHEN_on_disconnect_response_invoked_with_error_THEN_connection_state_preserved(void)
 {
     socket_init(&client, &dummy_esp32, spy_connection_callback, spy_data_callback, (void *)0x4321);
     client.connection_state = SOCKET_CONNECTED;
@@ -315,8 +318,8 @@ void GIVEN_SOCKET_DISCONNECTING_state_WHEN_on_disconnect_response_invoked_with_e
     // Call with ESP32_ERROR (e.g. socket was already closed on server side)
     cb(ESP32_ERROR, NULL, 0, &client);
 
-    TEST_ASSERT_EQUAL(SOCKET_DISCONNECTED, client.connection_state);
-    TEST_ASSERT_EQUAL(1, spy_connection_callback_fake.call_count);
+    TEST_ASSERT_EQUAL(SOCKET_CONNECTED, client.connection_state);
+    TEST_ASSERT_EQUAL(0, spy_connection_callback_fake.call_count);
     TEST_ASSERT_FALSE(spy_connection_callback_fake.arg0_val);
 }
 
@@ -349,7 +352,7 @@ void GIVEN_NULL_ptr_WHEN_socket_disconnect_called_THEN_SOCKET_TASK_REJECTED_retu
     TEST_ASSERT_EQUAL(0, esp32_send_at_command_async_fake.call_count);
 }
 
-void GIVEN_client_in_invalid_state_WHEN_socket_disconnect_called_THEN_SOCKET_TASK_REJECTED_returned(void)
+void GIVEN_client_in_invalid_state_WHEN_socket_disconnect_called_THEN_SOCKET_TASK_BUSY_returned(void)
 {
     socket_init(&client, &dummy_esp32, spy_connection_callback, spy_data_callback, NULL);
     client.connection_state = SOCKET_CONNECTED;
@@ -357,7 +360,7 @@ void GIVEN_client_in_invalid_state_WHEN_socket_disconnect_called_THEN_SOCKET_TAS
 
     SocketTaskStatus res = socket_disconnect(&client);
 
-    TEST_ASSERT_EQUAL(SOCKET_TASK_REJECTED, res);
+    TEST_ASSERT_EQUAL(SOCKET_TASK_BUSY, res);
     TEST_ASSERT_EQUAL(SOCKET_CONNECTED, client.connection_state);
     TEST_ASSERT_EQUAL(0, esp32_send_at_command_async_fake.call_count);
 }
@@ -382,8 +385,8 @@ void GIVEN_SOCKET_CONNECTED_state_WHEN_socket_disconnect_called_AND_scheduled_co
     client.state = SOCKET_IDLE;
     esp32_send_at_command_async_fake.return_val = ESP32_TASK_STARTED;
 
-    char expected_cmd[] = "AT+CIPCLOSE=0\r\n";
-    uint16_t expected_len = sizeof(expected_cmd);
+    char expected_cmd[] = "AT+CIPCLOSE\r\n";
+    uint16_t expected_len = sizeof(expected_cmd) - 1;
 
     SocketTaskStatus res = socket_disconnect(&client);
 
@@ -1467,7 +1470,7 @@ int main() {
 
     printf("[socket_connect()]----------------------------------\n");
     RUN_TEST(GIVEN_NULL_ptrs_WHEN_socket_connect_called_THEN_SOCKET_TASK_REJECTED_returned);
-    RUN_TEST(GIVEN_client_in_invalid_state_WHEN_socket_connect_called_THEN_SOCKET_TASK_REJECTED_returned);
+    RUN_TEST(GIVEN_client_in_invalid_state_WHEN_socket_connect_called_THEN_SOCKET_TASK_BUSY_returned);
     RUN_TEST(GIVEN_client_already_connected_WHEN_socket_connect_called_THEN_SOCKET_TASK_REJECTED_returned);
     RUN_TEST(WHEN_socket_connect_called_THEN_send_command_set_properly);
     RUN_TEST(WHEN_socket_connect_called_AND_scheduled_command_send_THEN_SOCKET_TASK_STARTED_returned_AND_connection_state_set_to_SOCKET_CONNECTING_SEND);
@@ -1481,13 +1484,13 @@ int main() {
     RUN_TEST(GIVEN_dummy_esp32_WHEN_network_event_TCP_CONNECTED_received_THEN_transitions_to_CONNECTED_AND_callback_fired);
     RUN_TEST(GIVEN_CONNECTED_state_WHEN_network_event_TCP_DISCONNECTED_received_THEN_transitions_to_DISCONNECTED_AND_callback_fired);
     RUN_TEST(GIVEN_client_sending_WHEN_disconnected_THEN_send_callback_aborted_with_ERROR_AND_state_reset_to_IDLE);
-    RUN_TEST(GIVEN_SOCKET_DISCONNECTING_state_WHEN_on_disconnect_response_invoked_with_error_THEN_still_transitions_to_DISCONNECTED);
+    RUN_TEST(GIVEN_SOCKET_DISCONNECTING_state_WHEN_on_disconnect_response_invoked_with_error_THEN_connection_state_preserved);
     RUN_TEST(GIVEN_socket_is_connected_called_WHEN_various_states_provided_THEN_expected_boolean_returned);
     printf("\n");
 
     printf("[socket_disconnect()]-------------------------------\n");
     RUN_TEST(GIVEN_NULL_ptr_WHEN_socket_disconnect_called_THEN_SOCKET_TASK_REJECTED_returned);
-    RUN_TEST(GIVEN_client_in_invalid_state_WHEN_socket_disconnect_called_THEN_SOCKET_TASK_REJECTED_returned);
+    RUN_TEST(GIVEN_client_in_invalid_state_WHEN_socket_disconnect_called_THEN_SOCKET_TASK_BUSY_returned);
     RUN_TEST(GIVEN_client_already_disconnected_WHEN_socket_disconnect_called_THEN_SOCKET_TASK_REJECTED_returned);
     RUN_TEST(GIVEN_SOCKET_CONNECTED_state_WHEN_socket_disconnect_called_AND_scheduled_command_send_THEN_SOCKET_TASK_STARTED_returned_AND_connection_state_set_to_SOCKET_DISCONNECTING_SEND);
     RUN_TEST(WHEN_socket_disconnect_called_AND_esp_busy_THEN_SOCKET_TASK_BUSY_returned_AND_connection_state_stays_the_same);
