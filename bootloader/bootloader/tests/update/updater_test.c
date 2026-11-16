@@ -1191,6 +1191,516 @@ void GIVEN_ERASE_STAGING_state_WHEN_ticked_THEN_socket_ticked_once(void)
     TEST_ASSERT_EQUAL_PTR(&client, socket_tick_fake.arg0_val);
 }
 
+static bool mock_chunk_result;
+static uint16_t mock_chunk_length;
+
+static bool parse_chunk_mock(uint8_t *buffer, uint16_t length, uint16_t max_length, uint8_t *chunk, uint16_t *chunk_length)
+{
+    (void)buffer;
+    (void)length;
+    (void)max_length;
+    (void)chunk;
+    *chunk_length = mock_chunk_length;
+    return mock_chunk_result;
+}
+
+static void set_chunk_response(bool ok, uint16_t chunk_len)
+{
+    mock_chunk_result = ok;
+    mock_chunk_length = chunk_len;
+    parse_fw_chunk_fake.custom_fake = parse_chunk_mock;
+}
+
+static void init_chunk_request_state(uint32_t total_size, uint32_t bytes_received)
+{
+    init_updater(UPDATER_START_SEND_GET_FW_CHUNK);
+    updater.fw_version_info.total_size = total_size;
+    updater.fw_bytes_received = bytes_received;
+    get_fw_chunk_request_fake.return_val = 12;
+    socket_send_fake.return_val = SOCKET_TASK_STARTED;
+}
+
+static SendCallback start_chunk_send(void)
+{
+    init_chunk_request_state(4096, 0);
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_SENDING_GET_FW_CHUNK, updater.state);
+    TEST_ASSERT_NOT_NULL(socket_send_fake.arg3_val);
+    return socket_send_fake.arg3_val;
+}
+
+static void init_chunk_wait_state(uint32_t total_size, uint32_t bytes_received)
+{
+    init_updater(UPDATER_WAIT_FOR_FW_CHUNK);
+    updater.fw_version_info.total_size = total_size;
+    updater.fw_bytes_received = bytes_received;
+}
+
+static void init_save_chunk_state(uint32_t total_size, uint32_t bytes_received, uint16_t chunk_len)
+{
+    init_updater(UPDATER_SAVE_CHUNK);
+    updater.fw_version_info.total_size = total_size;
+    updater.fw_bytes_received = bytes_received;
+    updater.fw_chunk_length = chunk_len;
+    memset(updater.fw_chunk, 0xA5, sizeof(updater.fw_chunk));
+    HAL_FLASH_Unlock_fake.return_val = HAL_OK;
+    flash_write_fake.return_val = true;
+}
+
+void GIVEN_START_SEND_GET_FW_CHUNK_state_WHEN_task_started_THEN_transitions_to_SENDING_AND_stores_timestamp(void)
+{
+    init_chunk_request_state(4096, 1024);
+    HAL_GetTick_fake.return_val = 4242;
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_SENDING_GET_FW_CHUNK, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
+    TEST_ASSERT_EQUAL(4242, updater.request_send_timestamp);
+    TEST_ASSERT_EQUAL(12, updater.request_length);
+
+    // request asks for the next chunk, built into the updater's own buffer
+    TEST_ASSERT_EQUAL(1, get_fw_chunk_request_fake.call_count);
+    TEST_ASSERT_EQUAL(1024, get_fw_chunk_request_fake.arg0_val); // offset
+    TEST_ASSERT_EQUAL(1024, get_fw_chunk_request_fake.arg1_val); // length
+    TEST_ASSERT_EQUAL_PTR(updater.request_buffer, get_fw_chunk_request_fake.arg2_val);
+    TEST_ASSERT_EQUAL(sizeof(updater.request_buffer), get_fw_chunk_request_fake.arg3_val);
+
+    TEST_ASSERT_EQUAL(1, socket_send_fake.call_count);
+    TEST_ASSERT_EQUAL_PTR(&client, socket_send_fake.arg0_val);
+    TEST_ASSERT_EQUAL_PTR(updater.request_buffer, socket_send_fake.arg1_val);
+    TEST_ASSERT_EQUAL(12, socket_send_fake.arg2_val);
+    TEST_ASSERT_NOT_NULL(socket_send_fake.arg3_val);
+
+    TEST_ASSERT_EQUAL(1, socket_tick_fake.call_count);
+}
+
+void GIVEN_START_SEND_GET_FW_CHUNK_state_WHEN_ticked_THEN_requested_chunk_size_is_clamped_to_remaining_bytes(void)
+{
+    struct { uint32_t total; uint32_t received; uint16_t expected; } cases[] = {
+        { 5000, 0,    1024 }, // plenty left: full chunk
+        { 5000, 4096, 904  }, // last, partial chunk
+        { 1024, 0,    1024 }, // exactly one full chunk
+        { 1025, 1024, 1    }, // a single byte left
+        { 100,  0,    100  }, // image smaller than one chunk
+    };
+
+    for(uint8_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        init_chunk_request_state(cases[i].total, cases[i].received);
+
+        updater_tick(&updater);
+
+        TEST_ASSERT_EQUAL(cases[i].received, get_fw_chunk_request_fake.arg0_val);
+        TEST_ASSERT_EQUAL(cases[i].expected, get_fw_chunk_request_fake.arg1_val);
+    }
+}
+
+void GIVEN_START_SEND_GET_FW_CHUNK_state_WHEN_task_busy_THEN_state_stays_the_same_AND_timestamp_untouched(void)
+{
+    init_chunk_request_state(4096, 0);
+    updater.request_send_timestamp = 1;
+    socket_send_fake.return_val = SOCKET_TASK_BUSY;
+    HAL_GetTick_fake.return_val = 4242;
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_START_SEND_GET_FW_CHUNK, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
+    TEST_ASSERT_EQUAL(1, updater.request_send_timestamp);
+    TEST_ASSERT_EQUAL(0, HAL_FLASH_Lock_fake.call_count);
+}
+
+void GIVEN_START_SEND_GET_FW_CHUNK_state_WHEN_task_rejected_THEN_aborts_with_LOGIC(void)
+{
+    struct { bool connected; UpdaterState expected_state; } cases[] = {
+        { false, UPDATER_ERROR },
+        { true,  UPDATER_START_DISCONNECTING },
+    };
+
+    for(uint8_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        RESET_FAKE(HAL_FLASH_Lock);
+        init_chunk_request_state(4096, 0);
+        updater.request_send_timestamp = 1;
+        socket_send_fake.return_val = SOCKET_TASK_REJECTED;
+        socket_is_connected_fake.return_val = cases[i].connected;
+
+        updater_tick(&updater);
+
+        TEST_ASSERT_EQUAL(cases[i].expected_state, updater.state);
+        TEST_ASSERT_EQUAL(UPDATER_ERROR_LOGIC, updater.error);
+        TEST_ASSERT_EQUAL(1, updater.request_send_timestamp);
+        TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
+    }
+}
+
+void GIVEN_START_SEND_GET_FW_CHUNK_state_WHEN_request_length_is_0_THEN_aborts_with_LOGIC_AND_nothing_sent(void)
+{
+    init_chunk_request_state(4096, 0);
+    get_fw_chunk_request_fake.return_val = 0;
+    socket_is_connected_fake.return_val = false;
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_LOGIC, updater.error);
+    TEST_ASSERT_EQUAL(0, socket_send_fake.call_count);
+    TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
+}
+
+void GIVEN_SENDING_GET_FW_CHUNK_state_WHEN_send_callback_OK_THEN_transitions_to_WAIT_FOR_FW_CHUNK(void)
+{
+    SendCallback cb = start_chunk_send();
+    updater.retries = 2;
+
+    cb(SOCKET_STATUS_OK, &updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_WAIT_FOR_FW_CHUNK, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
+    TEST_ASSERT_EQUAL(2, updater.retries); // reset only after a valid response
+}
+
+void GIVEN_SENDING_GET_FW_CHUNK_state_WHEN_send_callback_fails_AND_retries_left_THEN_retries_incremented_AND_resend_scheduled(void)
+{
+    for(uint8_t retries = 0; retries < UPDATER_MAX_NET_RETRIES; retries++) {
+        RESET_FAKE(HAL_FLASH_Lock);
+        SendCallback cb = start_chunk_send();
+        updater.retries = retries;
+
+        cb(SOCKET_FAIL, &updater);
+
+        TEST_ASSERT_EQUAL(UPDATER_START_SEND_GET_FW_CHUNK, updater.state);
+        TEST_ASSERT_EQUAL(retries + 1, updater.retries);
+        TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
+        TEST_ASSERT_EQUAL(0, HAL_FLASH_Lock_fake.call_count);
+    }
+}
+
+void GIVEN_SENDING_GET_FW_CHUNK_state_WHEN_send_callback_fails_AND_retries_exhausted_THEN_aborts_with_NETWORK(void)
+{
+    SendCallback cb = start_chunk_send();
+    updater.retries = UPDATER_MAX_NET_RETRIES;
+    socket_is_connected_fake.return_val = false;
+
+    cb(SOCKET_FAIL, &updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_NETWORK, updater.error);
+    TEST_ASSERT_EQUAL(UPDATER_MAX_NET_RETRIES, updater.retries);
+    TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
+}
+
+void GIVEN_state_other_than_SENDING_GET_FW_CHUNK_WHEN_chunk_send_callback_invoked_THEN_ignored(void)
+{
+    SendCallback cb = start_chunk_send();
+
+    for(UpdaterState s = UPDATER_IDLE; s < __updater_state_count; s++) {
+        if(s == UPDATER_SENDING_GET_FW_CHUNK) continue;
+
+        init_updater(s);
+        updater.retries = UPDATER_MAX_NET_RETRIES; // a failure would abort if it were not ignored
+
+        cb(SOCKET_FAIL, &updater);
+        cb(SOCKET_STATUS_OK, &updater);
+
+        TEST_ASSERT_EQUAL(s, updater.state);
+        TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
+        TEST_ASSERT_EQUAL(UPDATER_MAX_NET_RETRIES, updater.retries);
+    }
+}
+
+void GIVEN_NULL_context_WHEN_chunk_send_callback_invoked_THEN_nothing_happens(void)
+{
+    SendCallback cb = start_chunk_send();
+
+    cb(SOCKET_STATUS_OK, NULL);
+    cb(SOCKET_FAIL, NULL);
+
+    TEST_ASSERT_EQUAL(UPDATER_SENDING_GET_FW_CHUNK, updater.state);
+    TEST_ASSERT_EQUAL(0, updater.retries);
+}
+
+void GIVEN_chunk_send_failed_WHEN_updater_ticked_again_THEN_request_is_sent_again(void)
+{
+    SendCallback cb = start_chunk_send();
+    TEST_ASSERT_EQUAL(1, socket_send_fake.call_count);
+
+    cb(SOCKET_FAIL, &updater);
+    TEST_ASSERT_EQUAL(UPDATER_START_SEND_GET_FW_CHUNK, updater.state);
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_SENDING_GET_FW_CHUNK, updater.state);
+    TEST_ASSERT_EQUAL(2, socket_send_fake.call_count);
+    TEST_ASSERT_EQUAL(1, updater.retries);
+}
+
+void GIVEN_WAIT_FOR_FW_CHUNK_state_WHEN_valid_chunk_received_THEN_transitions_to_SAVE_CHUNK_AND_retries_reset(void)
+{
+    uint8_t payload[] = { 0x01, 0x02, 0x03 };
+    init_chunk_wait_state(4096, 1024);
+    updater.retries = 2;
+    set_chunk_response(true, 1024);
+
+    notify_data(SOCKET_STATUS_OK, payload, sizeof(payload));
+
+    TEST_ASSERT_EQUAL(UPDATER_SAVE_CHUNK, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
+    TEST_ASSERT_EQUAL(0, updater.retries);
+    TEST_ASSERT_EQUAL(1024, updater.fw_chunk_length);
+    TEST_ASSERT_EQUAL(1024, updater.fw_bytes_received); // counted only after it is saved
+
+    TEST_ASSERT_EQUAL(1, parse_fw_chunk_fake.call_count);
+    TEST_ASSERT_EQUAL_PTR(payload, parse_fw_chunk_fake.arg0_val);
+    TEST_ASSERT_EQUAL(sizeof(payload), parse_fw_chunk_fake.arg1_val);
+    TEST_ASSERT_EQUAL(sizeof(updater.fw_chunk), parse_fw_chunk_fake.arg2_val);
+    TEST_ASSERT_EQUAL_PTR(updater.fw_chunk, parse_fw_chunk_fake.arg3_val);
+    TEST_ASSERT_EQUAL_PTR(&updater.fw_chunk_length, parse_fw_chunk_fake.arg4_val);
+}
+
+void GIVEN_WAIT_FOR_FW_CHUNK_state_WHEN_chunk_completes_the_image_exactly_THEN_accepted(void)
+{
+    uint8_t payload[] = { 0x01 };
+    init_chunk_wait_state(1500, 1024);
+    set_chunk_response(true, 476); // 1024 + 476 == 1500
+
+    notify_data(SOCKET_STATUS_OK, payload, sizeof(payload));
+
+    TEST_ASSERT_EQUAL(UPDATER_SAVE_CHUNK, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
+}
+
+void GIVEN_WAIT_FOR_FW_CHUNK_state_WHEN_chunk_received_THEN_progress_is_logged(void)
+{
+    uint8_t payload[] = { 0x01 };
+    init_chunk_wait_state(4096, 1536);
+    set_chunk_response(true, 512);
+
+    notify_data(SOCKET_STATUS_OK, payload, sizeof(payload));
+
+    const char *msg = (const char *)uart_write_fake.arg1_val;
+    TEST_ASSERT_NOT_NULL(strstr(msg, "Received 2048/4096 bytes [50%]"));
+}
+
+void GIVEN_WAIT_FOR_FW_CHUNK_state_WHEN_chunk_unparseable_THEN_aborts_with_NETWORK(void)
+{
+    uint8_t payload[] = { 0xFF };
+    init_chunk_wait_state(4096, 1024);
+    updater.retries = 1;
+    set_chunk_response(false, 0);
+    socket_is_connected_fake.return_val = false;
+
+    notify_data(SOCKET_STATUS_OK, payload, sizeof(payload));
+
+    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_NETWORK, updater.error);
+    TEST_ASSERT_EQUAL(1, updater.retries); // a parse failure is not retried
+    TEST_ASSERT_EQUAL(1024, updater.fw_bytes_received);
+    TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
+}
+
+void GIVEN_WAIT_FOR_FW_CHUNK_state_WHEN_chunk_length_is_0_THEN_aborts_with_NETWORK(void)
+{
+    uint8_t payload[] = { 0x01 };
+    init_chunk_wait_state(4096, 1024);
+    set_chunk_response(true, 0);
+    socket_is_connected_fake.return_val = false;
+
+    notify_data(SOCKET_STATUS_OK, payload, sizeof(payload));
+
+    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_NETWORK, updater.error);
+    TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
+}
+
+void GIVEN_WAIT_FOR_FW_CHUNK_state_WHEN_chunk_exceeds_total_size_THEN_aborts_with_NETWORK(void)
+{
+    uint8_t payload[] = { 0x01 };
+    init_chunk_wait_state(1500, 1024);
+    set_chunk_response(true, 477); // 1024 + 477 == 1501, one byte too many
+    socket_is_connected_fake.return_val = false;
+
+    notify_data(SOCKET_STATUS_OK, payload, sizeof(payload));
+
+    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_NETWORK, updater.error);
+    TEST_ASSERT_EQUAL(1024, updater.fw_bytes_received);
+    TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
+}
+
+void GIVEN_WAIT_FOR_FW_CHUNK_state_WHEN_error_status_AND_retries_left_THEN_retries_incremented_AND_request_resent(void)
+{
+    for(uint8_t retries = 0; retries < UPDATER_MAX_NET_RETRIES; retries++) {
+        RESET_FAKE(parse_fw_chunk);
+        init_chunk_wait_state(4096, 1024);
+        updater.retries = retries;
+
+        notify_data(SOCKET_FAIL, NULL, 0);
+
+        TEST_ASSERT_EQUAL(UPDATER_START_SEND_GET_FW_CHUNK, updater.state);
+        TEST_ASSERT_EQUAL(retries + 1, updater.retries);
+        TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
+        TEST_ASSERT_EQUAL(1024, updater.fw_bytes_received);
+        TEST_ASSERT_EQUAL(0, parse_fw_chunk_fake.call_count);
+    }
+}
+
+void GIVEN_WAIT_FOR_FW_CHUNK_state_WHEN_error_status_AND_retries_exhausted_THEN_aborts_with_NETWORK(void)
+{
+    init_chunk_wait_state(4096, 1024);
+    updater.retries = UPDATER_MAX_NET_RETRIES;
+    socket_is_connected_fake.return_val = false;
+
+    notify_data(SOCKET_FAIL, NULL, 0);
+
+    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_NETWORK, updater.error);
+    TEST_ASSERT_EQUAL(0, parse_fw_chunk_fake.call_count);
+    TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
+}
+
+void GIVEN_WAIT_FOR_FW_CHUNK_state_WHEN_OK_chunk_AND_retries_at_max_THEN_still_processed(void)
+{
+    uint8_t payload[] = { 0x01 };
+    init_chunk_wait_state(4096, 1024);
+    updater.retries = UPDATER_MAX_NET_RETRIES; // limit is only enforced on failures
+    set_chunk_response(true, 1024);
+
+    notify_data(SOCKET_STATUS_OK, payload, sizeof(payload));
+
+    TEST_ASSERT_EQUAL(UPDATER_SAVE_CHUNK, updater.state);
+    TEST_ASSERT_EQUAL(0, updater.retries);
+}
+
+void GIVEN_SAVE_CHUNK_state_WHEN_more_bytes_expected_THEN_chunk_written_AND_transitions_to_START_SEND_GET_FW_CHUNK(void)
+{
+    init_save_chunk_state(4096, 0, 1024);
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_START_SEND_GET_FW_CHUNK, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
+    TEST_ASSERT_EQUAL(1024, updater.fw_bytes_received);
+
+    TEST_ASSERT_EQUAL(1, HAL_FLASH_Unlock_fake.call_count);
+    TEST_ASSERT_EQUAL(1, flash_write_fake.call_count);
+    TEST_ASSERT_EQUAL_HEX32(FLASH_STAGING_ADDR, flash_write_fake.arg0_val);
+    TEST_ASSERT_EQUAL_PTR(updater.fw_chunk, flash_write_fake.arg1_val);
+    TEST_ASSERT_EQUAL(1024, flash_write_fake.arg2_val);
+    TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
+    TEST_ASSERT_EQUAL(1, socket_tick_fake.call_count);
+}
+
+void GIVEN_SAVE_CHUNK_state_WHEN_chunk_is_not_the_first_THEN_written_at_staging_address_plus_offset(void)
+{
+    init_save_chunk_state(4096, 2048, 1024);
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL_HEX32(FLASH_STAGING_ADDR + 2048, flash_write_fake.arg0_val);
+    TEST_ASSERT_EQUAL(3072, updater.fw_bytes_received);
+    TEST_ASSERT_EQUAL(UPDATER_START_SEND_GET_FW_CHUNK, updater.state);
+}
+
+void GIVEN_SAVE_CHUNK_state_WHEN_last_chunk_saved_THEN_transitions_to_VERIFY_STAGING(void)
+{
+    init_save_chunk_state(1500, 1024, 476);
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_VERIFY_STAGING, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
+    TEST_ASSERT_EQUAL(1500, updater.fw_bytes_received);
+    TEST_ASSERT_EQUAL(476, flash_write_fake.arg2_val);
+    TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
+}
+
+void GIVEN_SAVE_CHUNK_state_WHEN_flash_unlock_fails_THEN_aborts_with_FLASH_AND_nothing_written(void)
+{
+    init_save_chunk_state(4096, 0, 1024);
+    HAL_FLASH_Unlock_fake.return_val = HAL_ERROR;
+    socket_is_connected_fake.return_val = false;
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_FLASH, updater.error);
+    TEST_ASSERT_EQUAL(0, flash_write_fake.call_count);
+    TEST_ASSERT_EQUAL(0, updater.fw_bytes_received);
+    TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
+}
+
+void GIVEN_SAVE_CHUNK_state_WHEN_flash_write_fails_THEN_aborts_with_FLASH_AND_progress_not_advanced(void)
+{
+    struct { bool connected; UpdaterState expected_state; } cases[] = {
+        { false, UPDATER_ERROR },
+        { true,  UPDATER_START_DISCONNECTING },
+    };
+
+    for(uint8_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        RESET_FAKE(HAL_FLASH_Lock);
+        init_save_chunk_state(4096, 1024, 1024);
+        flash_write_fake.return_val = false;
+        socket_is_connected_fake.return_val = cases[i].connected;
+
+        updater_tick(&updater);
+
+        TEST_ASSERT_EQUAL(cases[i].expected_state, updater.state);
+        TEST_ASSERT_EQUAL(UPDATER_ERROR_FLASH, updater.error);
+        TEST_ASSERT_EQUAL(1024, updater.fw_bytes_received);
+        TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count); // locked once, by the abort
+    }
+}
+
+void GIVEN_image_of_two_chunks_WHEN_updater_ticked_through_the_download_THEN_reaches_VERIFY_STAGING(void)
+{
+    uint8_t payload[] = { 0x01 };
+    init_chunk_request_state(1500, 0);
+    HAL_FLASH_Unlock_fake.return_val = HAL_OK;
+    flash_write_fake.return_val = true;
+
+    // chunk 1
+    updater_tick(&updater);
+    TEST_ASSERT_EQUAL(UPDATER_SENDING_GET_FW_CHUNK, updater.state);
+    SendCallback cb = socket_send_fake.arg3_val;
+    cb(SOCKET_STATUS_OK, &updater);
+    TEST_ASSERT_EQUAL(UPDATER_WAIT_FOR_FW_CHUNK, updater.state);
+    set_chunk_response(true, 1024);
+    notify_data(SOCKET_STATUS_OK, payload, sizeof(payload));
+    TEST_ASSERT_EQUAL(UPDATER_SAVE_CHUNK, updater.state);
+    updater_tick(&updater);
+    TEST_ASSERT_EQUAL(UPDATER_START_SEND_GET_FW_CHUNK, updater.state);
+    TEST_ASSERT_EQUAL(1024, updater.fw_bytes_received);
+
+    // chunk 2
+    updater_tick(&updater);
+    TEST_ASSERT_EQUAL(UPDATER_SENDING_GET_FW_CHUNK, updater.state);
+    cb = socket_send_fake.arg3_val;
+    cb(SOCKET_STATUS_OK, &updater);
+    set_chunk_response(true, 476);
+    notify_data(SOCKET_STATUS_OK, payload, sizeof(payload));
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_VERIFY_STAGING, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
+    TEST_ASSERT_EQUAL(1500, updater.fw_bytes_received);
+
+    // requests: offset 0 / 1024 bytes, then offset 1024 / 476 bytes
+    TEST_ASSERT_EQUAL(2, get_fw_chunk_request_fake.call_count);
+    TEST_ASSERT_EQUAL(0,    get_fw_chunk_request_fake.arg0_history[0]);
+    TEST_ASSERT_EQUAL(1024, get_fw_chunk_request_fake.arg1_history[0]);
+    TEST_ASSERT_EQUAL(1024, get_fw_chunk_request_fake.arg0_history[1]);
+    TEST_ASSERT_EQUAL(476,  get_fw_chunk_request_fake.arg1_history[1]);
+
+    // writes: contiguous in staging
+    TEST_ASSERT_EQUAL(2, flash_write_fake.call_count);
+    TEST_ASSERT_EQUAL_HEX32(FLASH_STAGING_ADDR,        flash_write_fake.arg0_history[0]);
+    TEST_ASSERT_EQUAL(1024,                            flash_write_fake.arg2_history[0]);
+    TEST_ASSERT_EQUAL_HEX32(FLASH_STAGING_ADDR + 1024, flash_write_fake.arg0_history[1]);
+    TEST_ASSERT_EQUAL(476,                             flash_write_fake.arg2_history[1]);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1303,6 +1813,45 @@ int main(void)
     RUN_TEST(GIVEN_ERASE_STAGING_state_WHEN_erase_succeeds_THEN_erases_staging_sectors_AND_locks_flash_AND_transitions_to_START_SEND_GET_FW_CHUNK);
     RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_update_needed_THEN_two_ticks_reach_START_SEND_GET_FW_CHUNK);
     RUN_TEST(GIVEN_ERASE_STAGING_state_WHEN_ticked_THEN_socket_ticked_once);
+    printf("\n");
+
+    printf("[GET_FW_CHUNK]-----------------------------------------\n");
+    printf("Sending request\n");
+    RUN_TEST(GIVEN_START_SEND_GET_FW_CHUNK_state_WHEN_task_started_THEN_transitions_to_SENDING_AND_stores_timestamp);
+    RUN_TEST(GIVEN_START_SEND_GET_FW_CHUNK_state_WHEN_ticked_THEN_requested_chunk_size_is_clamped_to_remaining_bytes);
+    RUN_TEST(GIVEN_START_SEND_GET_FW_CHUNK_state_WHEN_task_busy_THEN_state_stays_the_same_AND_timestamp_untouched);
+    RUN_TEST(GIVEN_START_SEND_GET_FW_CHUNK_state_WHEN_task_rejected_THEN_aborts_with_LOGIC);
+    RUN_TEST(GIVEN_START_SEND_GET_FW_CHUNK_state_WHEN_request_length_is_0_THEN_aborts_with_LOGIC_AND_nothing_sent);
+
+    printf("Send callback\n");
+    RUN_TEST(GIVEN_SENDING_GET_FW_CHUNK_state_WHEN_send_callback_OK_THEN_transitions_to_WAIT_FOR_FW_CHUNK);
+    RUN_TEST(GIVEN_SENDING_GET_FW_CHUNK_state_WHEN_send_callback_fails_AND_retries_left_THEN_retries_incremented_AND_resend_scheduled);
+    RUN_TEST(GIVEN_SENDING_GET_FW_CHUNK_state_WHEN_send_callback_fails_AND_retries_exhausted_THEN_aborts_with_NETWORK);
+    RUN_TEST(GIVEN_state_other_than_SENDING_GET_FW_CHUNK_WHEN_chunk_send_callback_invoked_THEN_ignored);
+    RUN_TEST(GIVEN_NULL_context_WHEN_chunk_send_callback_invoked_THEN_nothing_happens);
+    RUN_TEST(GIVEN_chunk_send_failed_WHEN_updater_ticked_again_THEN_request_is_sent_again);
+
+    printf("Response\n");
+    RUN_TEST(GIVEN_WAIT_FOR_FW_CHUNK_state_WHEN_valid_chunk_received_THEN_transitions_to_SAVE_CHUNK_AND_retries_reset);
+    RUN_TEST(GIVEN_WAIT_FOR_FW_CHUNK_state_WHEN_chunk_completes_the_image_exactly_THEN_accepted);
+    RUN_TEST(GIVEN_WAIT_FOR_FW_CHUNK_state_WHEN_chunk_received_THEN_progress_is_logged);
+    RUN_TEST(GIVEN_WAIT_FOR_FW_CHUNK_state_WHEN_chunk_unparseable_THEN_aborts_with_NETWORK);
+    RUN_TEST(GIVEN_WAIT_FOR_FW_CHUNK_state_WHEN_chunk_length_is_0_THEN_aborts_with_NETWORK);
+    RUN_TEST(GIVEN_WAIT_FOR_FW_CHUNK_state_WHEN_chunk_exceeds_total_size_THEN_aborts_with_NETWORK);
+    RUN_TEST(GIVEN_WAIT_FOR_FW_CHUNK_state_WHEN_error_status_AND_retries_left_THEN_retries_incremented_AND_request_resent);
+    RUN_TEST(GIVEN_WAIT_FOR_FW_CHUNK_state_WHEN_error_status_AND_retries_exhausted_THEN_aborts_with_NETWORK);
+    RUN_TEST(GIVEN_WAIT_FOR_FW_CHUNK_state_WHEN_OK_chunk_AND_retries_at_max_THEN_still_processed);
+    printf("\n");
+
+    printf("[SAVE_CHUNK]-------------------------------------------\n");
+    RUN_TEST(GIVEN_SAVE_CHUNK_state_WHEN_more_bytes_expected_THEN_chunk_written_AND_transitions_to_START_SEND_GET_FW_CHUNK);
+    RUN_TEST(GIVEN_SAVE_CHUNK_state_WHEN_chunk_is_not_the_first_THEN_written_at_staging_address_plus_offset);
+    RUN_TEST(GIVEN_SAVE_CHUNK_state_WHEN_last_chunk_saved_THEN_transitions_to_VERIFY_STAGING);
+    RUN_TEST(GIVEN_SAVE_CHUNK_state_WHEN_flash_unlock_fails_THEN_aborts_with_FLASH_AND_nothing_written);
+    RUN_TEST(GIVEN_SAVE_CHUNK_state_WHEN_flash_write_fails_THEN_aborts_with_FLASH_AND_progress_not_advanced);
+
+    printf("Full chunk loop\n");
+    RUN_TEST(GIVEN_image_of_two_chunks_WHEN_updater_ticked_through_the_download_THEN_reaches_VERIFY_STAGING);
     printf("\n");
 
     return UNITY_END();
