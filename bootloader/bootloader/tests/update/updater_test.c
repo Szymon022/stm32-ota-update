@@ -2254,6 +2254,326 @@ void GIVEN_staging_crc_wrong_WHEN_connected_THEN_staging_erased_AND_download_res
     TEST_ASSERT_EQUAL(1, updater.verify_retries);
 }
 
+void GIVEN_START_DISCONNECTING_state_WHEN_not_connected_AND_no_error_THEN_transitions_to_FINISHED(void)
+{
+    init_updater(UPDATER_START_DISCONNECTING);
+    socket_is_connected_fake.return_val = false;
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_FINISHED, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
+    TEST_ASSERT_EQUAL(0, socket_disconnect_fake.call_count);
+    TEST_ASSERT_EQUAL(0, HAL_FLASH_Lock_fake.call_count);
+    TEST_ASSERT_EQUAL(1, socket_tick_fake.call_count);
+
+    const char *msg = (const char *)uart_write_fake.arg1_val;
+    TEST_ASSERT_NOT_NULL(strstr(msg, "is_success=true"));
+}
+
+void GIVEN_START_DISCONNECTING_state_WHEN_not_connected_AND_error_set_THEN_transitions_to_ERROR_AND_keeps_error(void)
+{
+    init_updater(UPDATER_START_DISCONNECTING);
+    updater.error = UPDATER_ERROR_IMAGE_CORRUPTED;
+    socket_is_connected_fake.return_val = false;
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_IMAGE_CORRUPTED, updater.error);
+    TEST_ASSERT_EQUAL(0, socket_disconnect_fake.call_count);
+
+    const char *msg = (const char *)uart_write_fake.arg1_val;
+    TEST_ASSERT_NOT_NULL(strstr(msg, "is_success=false"));
+}
+
+void GIVEN_START_DISCONNECTING_state_WHEN_connected_AND_task_started_THEN_transitions_to_DISCONNECTING(void)
+{
+    init_updater(UPDATER_START_DISCONNECTING);
+    updater.error = UPDATER_ERROR_NETWORK; // failed update that is still closing the connection
+    socket_is_connected_fake.return_val = true;
+    socket_disconnect_fake.return_val = SOCKET_TASK_STARTED;
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_DISCONNECTING, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_NETWORK, updater.error);
+    TEST_ASSERT_EQUAL(1, socket_disconnect_fake.call_count);
+    TEST_ASSERT_EQUAL_PTR(&client, socket_disconnect_fake.arg0_val);
+    TEST_ASSERT_EQUAL(0, HAL_FLASH_Lock_fake.call_count);
+    TEST_ASSERT_EQUAL(1, socket_tick_fake.call_count);
+}
+
+void GIVEN_START_DISCONNECTING_state_WHEN_connected_AND_task_busy_THEN_state_stays_the_same(void)
+{
+    init_updater(UPDATER_START_DISCONNECTING);
+    socket_is_connected_fake.return_val = true;
+    socket_disconnect_fake.return_val = SOCKET_TASK_BUSY;
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_START_DISCONNECTING, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
+    TEST_ASSERT_EQUAL(1, socket_disconnect_fake.call_count);
+}
+
+void GIVEN_START_DISCONNECTING_state_WHEN_task_rejected_AND_no_error_THEN_transitions_to_ERROR_with_LOGIC(void)
+{
+    init_updater(UPDATER_START_DISCONNECTING);
+    socket_is_connected_fake.return_val = true;
+    socket_disconnect_fake.return_val = SOCKET_TASK_REJECTED;
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_LOGIC, updater.error);
+    TEST_ASSERT_EQUAL(0, HAL_FLASH_Lock_fake.call_count); // not routed through updater_abort
+
+    const char *msg = (const char *)uart_write_fake.arg1_val;
+    TEST_ASSERT_NOT_NULL(strstr(msg, "Disconnect task rejected"));
+}
+
+void GIVEN_START_DISCONNECTING_state_WHEN_task_rejected_AND_error_already_set_THEN_original_error_kept(void)
+{
+    init_updater(UPDATER_START_DISCONNECTING);
+    updater.error = UPDATER_ERROR_FLASH;
+    socket_is_connected_fake.return_val = true;
+    socket_disconnect_fake.return_val = SOCKET_TASK_REJECTED;
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_FLASH, updater.error);
+}
+
+void GIVEN_DISCONNECTING_state_WHEN_ticked_THEN_disconnect_not_requested_again(void)
+{
+    init_updater(UPDATER_DISCONNECTING);
+    socket_is_connected_fake.return_val = true;
+
+    updater_tick(&updater);
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_DISCONNECTING, updater.state);
+    TEST_ASSERT_EQUAL(0, socket_disconnect_fake.call_count);
+    TEST_ASSERT_EQUAL(2, socket_tick_fake.call_count);
+}
+
+void GIVEN_disconnect_started_WHEN_connection_callback_reports_disconnected_THEN_FINISHED(void)
+{
+    init_updater(UPDATER_START_DISCONNECTING);
+    socket_is_connected_fake.return_val = true;
+    socket_disconnect_fake.return_val = SOCKET_TASK_STARTED;
+
+    updater_tick(&updater);
+    TEST_ASSERT_EQUAL(UPDATER_DISCONNECTING, updater.state);
+
+    notify_connection(false);
+
+    TEST_ASSERT_EQUAL(UPDATER_FINISHED, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
+}
+
+void GIVEN_abort_WHEN_socket_connected_THEN_log_reports_is_connected_true(void)
+{
+    init_verify_state(0, 5);
+    socket_is_connected_fake.return_val = true;
+
+    updater_tick(&updater);
+
+    const char *msg = (const char *)uart_write_fake.arg1_val;
+    TEST_ASSERT_NOT_NULL(strstr(msg, "UPDATER_ERROR_IMAGE_0_SIZE"));
+    TEST_ASSERT_NOT_NULL(strstr(msg, "UPDATER_VERIFY_FW_VERSION"));
+    TEST_ASSERT_NOT_NULL(strstr(msg, "is_connected=true"));
+}
+
+void GIVEN_abort_in_wait_state_WHEN_timeout_THEN_log_names_the_error_and_the_state(void)
+{
+    init_updater(UPDATER_WAIT_FOR_FW_CHUNK);
+    updater.request_send_timestamp = 1000;
+    HAL_GetTick_fake.return_val = 20000;
+
+    updater_tick(&updater);
+
+    const char *msg = (const char *)uart_write_fake.arg1_val;
+    TEST_ASSERT_NOT_NULL(strstr(msg, "UPDATER_ERROR_RESPONSE_TIMEOUT"));
+    TEST_ASSERT_NOT_NULL(strstr(msg, "UPDATER_WAIT_FOR_FW_CHUNK"));
+}
+
+void GIVEN_abort_WHEN_error_already_set_THEN_error_is_overwritten_by_the_latest(void)
+{
+    init_verify_state(0, 5);
+    updater.error = UPDATER_ERROR_NETWORK;
+    socket_is_connected_fake.return_val = false;
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_IMAGE_0_SIZE, updater.error);
+}
+
+void GIVEN_abort_WHEN_state_is_not_a_known_state_THEN_log_uses_UPDATER_UNKNOWN(void)
+{
+    init_updater((UpdaterState)200);
+    socket_is_connected_fake.return_val = false;
+
+    notify_connection(false); // not idle/error/finished, so it aborts
+
+    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_NETWORK, updater.error);
+
+    const char *msg = (const char *)uart_write_fake.arg1_val;
+    TEST_ASSERT_NOT_NULL(strstr(msg, "UPDATER_UNKNOWN"));
+}
+
+void GIVEN_idle_updater_WHEN_update_started_AND_server_has_newer_firmware_THEN_ticked_through_to_FINISHED(void)
+{
+    uint8_t payload[] = { 0x01 };
+    SendCallback cb;
+
+    // device state: valid app, older version
+    set_props(true, 1, 3);
+    set_save_props(true);
+    HAL_FLASH_Unlock_fake.return_val = HAL_OK;
+    erase_result = HAL_OK;
+    HAL_FLASHEx_Erase_fake.custom_fake = erase_capture;
+    flash_write_fake.return_val = true;
+    crc32_calc_fake.return_val = 0xDEADBEEFu; // matches parse_version_ok's crc, for staging and app
+    parse_fw_version_info_fake.custom_fake = parse_version_ok; // version 7, 2048 bytes
+
+    init_updater(UPDATER_IDLE);
+    updater_start_update(&updater);
+    TEST_ASSERT_EQUAL(UPDATER_START_CONNECTING, updater.state);
+
+    // connect
+    socket_connect_fake.return_val = SOCKET_TASK_STARTED;
+    updater_tick(&updater);
+    TEST_ASSERT_EQUAL(UPDATER_CONNECTING, updater.state);
+    notify_connection(true);
+    TEST_ASSERT_EQUAL(UPDATER_START_SEND_GET_FW_VERSION, updater.state);
+
+    // version request and response
+    get_version_request_fake.return_val = 10;
+    socket_send_fake.return_val = SOCKET_TASK_STARTED;
+    updater_tick(&updater);
+    cb = socket_send_fake.arg3_val;
+    cb(SOCKET_STATUS_OK, &updater);
+    TEST_ASSERT_EQUAL(UPDATER_WAIT_FOR_FW_VERSION_RESPONSE, updater.state);
+    notify_data(SOCKET_STATUS_OK, payload, sizeof(payload));
+    TEST_ASSERT_EQUAL(UPDATER_VERIFY_FW_VERSION, updater.state);
+
+    // verify version, erase staging
+    updater_tick(&updater);
+    TEST_ASSERT_EQUAL(UPDATER_ERASE_STAGING, updater.state);
+    updater_tick(&updater);
+    TEST_ASSERT_EQUAL(UPDATER_START_SEND_GET_FW_CHUNK, updater.state);
+
+    // two chunks of 1024 bytes
+    get_fw_chunk_request_fake.return_val = 12;
+    for(uint8_t i = 0; i < 2; i++) {
+        updater_tick(&updater);
+        TEST_ASSERT_EQUAL(UPDATER_SENDING_GET_FW_CHUNK, updater.state);
+        cb = socket_send_fake.arg3_val;
+        cb(SOCKET_STATUS_OK, &updater);
+        set_chunk_response(true, 1024);
+        notify_data(SOCKET_STATUS_OK, payload, sizeof(payload));
+        TEST_ASSERT_EQUAL(UPDATER_SAVE_CHUNK, updater.state);
+        updater_tick(&updater);
+    }
+    TEST_ASSERT_EQUAL(UPDATER_VERIFY_STAGING, updater.state);
+    TEST_ASSERT_EQUAL(2048, updater.fw_bytes_received);
+
+    // verify staging, copy, verify app, metadata
+    updater_tick(&updater);
+    TEST_ASSERT_EQUAL(UPDATER_CPY_STAGING_TO_APP, updater.state);
+    updater_tick(&updater);
+    TEST_ASSERT_EQUAL(UPDATER_VERIFY_APP, updater.state);
+    updater_tick(&updater);
+    TEST_ASSERT_EQUAL(UPDATER_UPDATE_METADATA, updater.state);
+    updater_tick(&updater);
+    TEST_ASSERT_EQUAL(UPDATER_START_DISCONNECTING, updater.state);
+
+    // disconnect
+    socket_is_connected_fake.return_val = true;
+    socket_disconnect_fake.return_val = SOCKET_TASK_STARTED;
+    updater_tick(&updater);
+    TEST_ASSERT_EQUAL(UPDATER_DISCONNECTING, updater.state);
+    notify_connection(false);
+
+    TEST_ASSERT_EQUAL(UPDATER_FINISHED, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
+
+    // new firmware recorded
+    TEST_ASSERT_EQUAL(7, saved_props.fw_version);
+    TEST_ASSERT_EQUAL(2048, saved_props.fw_length);
+    TEST_ASSERT_EQUAL_HEX32(0xDEADBEEFu, saved_props.fw_crc);
+    TEST_ASSERT_EQUAL(1, saved_props.app_valid);
+
+    // flash is never left unlocked, and nothing aborted
+    TEST_ASSERT_EQUAL(HAL_FLASH_Unlock_fake.call_count, HAL_FLASH_Lock_fake.call_count);
+}
+
+void GIVEN_idle_updater_WHEN_server_has_same_firmware_THEN_ends_in_FINISHED_without_touching_flash(void)
+{
+    uint8_t payload[] = { 0x01 };
+
+    set_props(true, 1, 7); // same version as parse_version_ok reports
+    parse_fw_version_info_fake.custom_fake = parse_version_ok;
+
+    init_updater(UPDATER_IDLE);
+    updater_start_update(&updater);
+
+    socket_connect_fake.return_val = SOCKET_TASK_STARTED;
+    updater_tick(&updater);
+    notify_connection(true);
+
+    get_version_request_fake.return_val = 10;
+    socket_send_fake.return_val = SOCKET_TASK_STARTED;
+    updater_tick(&updater);
+    SendCallback cb = socket_send_fake.arg3_val;
+    cb(SOCKET_STATUS_OK, &updater);
+    notify_data(SOCKET_STATUS_OK, payload, sizeof(payload));
+
+    updater_tick(&updater); // VERIFY_FW_VERSION: no update needed
+    TEST_ASSERT_EQUAL(UPDATER_START_DISCONNECTING, updater.state);
+
+    socket_is_connected_fake.return_val = true;
+    socket_disconnect_fake.return_val = SOCKET_TASK_STARTED;
+    updater_tick(&updater);
+    notify_connection(false);
+
+    TEST_ASSERT_EQUAL(UPDATER_FINISHED, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
+    TEST_ASSERT_EQUAL(0, HAL_FLASH_Unlock_fake.call_count);
+    TEST_ASSERT_EQUAL(0, HAL_FLASHEx_Erase_fake.call_count);
+    TEST_ASSERT_EQUAL(0, flash_write_fake.call_count);
+    TEST_ASSERT_EQUAL(0, save_props_fake.call_count);
+}
+
+void GIVEN_update_failed_while_connected_WHEN_disconnect_completes_THEN_ends_in_ERROR_AND_can_be_restarted(void)
+{
+    // server announces an empty image, the updater aborts and closes the connection
+    init_verify_state(0, 5);
+    socket_is_connected_fake.return_val = true;
+    socket_disconnect_fake.return_val = SOCKET_TASK_STARTED;
+
+    updater_tick(&updater);
+    TEST_ASSERT_EQUAL(UPDATER_START_DISCONNECTING, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_IMAGE_0_SIZE, updater.error);
+
+    updater_tick(&updater);
+    TEST_ASSERT_EQUAL(UPDATER_DISCONNECTING, updater.state);
+
+    notify_connection(false);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_IMAGE_0_SIZE, updater.error);
+
+    // a new attempt starts from scratch
+    updater_start_update(&updater);
+    TEST_ASSERT_EQUAL(UPDATER_START_CONNECTING, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -2449,6 +2769,33 @@ int main(void)
     RUN_TEST(GIVEN_downloaded_image_WHEN_updater_ticked_through_verify_copy_and_metadata_THEN_reaches_START_DISCONNECTING);
     RUN_TEST(GIVEN_app_crc_wrong_on_first_copy_WHEN_updater_ticked_THEN_copied_again_AND_succeeds);
     RUN_TEST(GIVEN_staging_crc_wrong_WHEN_connected_THEN_staging_erased_AND_download_restarts);
+    printf("\n");
+
+    printf("[START_DISCONNECTING]----------------------------------\n");
+    RUN_TEST(GIVEN_START_DISCONNECTING_state_WHEN_not_connected_AND_no_error_THEN_transitions_to_FINISHED);
+    RUN_TEST(GIVEN_START_DISCONNECTING_state_WHEN_not_connected_AND_error_set_THEN_transitions_to_ERROR_AND_keeps_error);
+    RUN_TEST(GIVEN_START_DISCONNECTING_state_WHEN_connected_AND_task_started_THEN_transitions_to_DISCONNECTING);
+    RUN_TEST(GIVEN_START_DISCONNECTING_state_WHEN_connected_AND_task_busy_THEN_state_stays_the_same);
+    RUN_TEST(GIVEN_START_DISCONNECTING_state_WHEN_task_rejected_AND_no_error_THEN_transitions_to_ERROR_with_LOGIC);
+    RUN_TEST(GIVEN_START_DISCONNECTING_state_WHEN_task_rejected_AND_error_already_set_THEN_original_error_kept);
+    printf("\n");
+
+    printf("[DISCONNECTING]----------------------------------------\n");
+    RUN_TEST(GIVEN_DISCONNECTING_state_WHEN_ticked_THEN_disconnect_not_requested_again);
+    RUN_TEST(GIVEN_disconnect_started_WHEN_connection_callback_reports_disconnected_THEN_FINISHED);
+    printf("\n");
+
+    printf("[updater_abort()]--------------------------------------\n");
+    RUN_TEST(GIVEN_abort_WHEN_socket_connected_THEN_log_reports_is_connected_true);
+    RUN_TEST(GIVEN_abort_in_wait_state_WHEN_timeout_THEN_log_names_the_error_and_the_state);
+    RUN_TEST(GIVEN_abort_WHEN_error_already_set_THEN_error_is_overwritten_by_the_latest);
+    RUN_TEST(GIVEN_abort_WHEN_state_is_not_a_known_state_THEN_log_uses_UPDATER_UNKNOWN);
+    printf("\n");
+
+    printf("[Full updates]-----------------------------------------\n");
+    RUN_TEST(GIVEN_idle_updater_WHEN_update_started_AND_server_has_newer_firmware_THEN_ticked_through_to_FINISHED);
+    RUN_TEST(GIVEN_idle_updater_WHEN_server_has_same_firmware_THEN_ends_in_FINISHED_without_touching_flash);
+    RUN_TEST(GIVEN_update_failed_while_connected_WHEN_disconnect_completes_THEN_ends_in_ERROR_AND_can_be_restarted);
     printf("\n");
 
     return UNITY_END();
