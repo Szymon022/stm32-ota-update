@@ -16,7 +16,9 @@ INCLUDES = $(LIBS_DIR)/unity \
 			./mocks \
 			$(SHARED_DIR)/datastructures/Inc \
 			../Inc \
-			../Inc/protocol
+			../Inc/protocol \
+			../Inc/flash \
+			../Inc/update
 
 TEST_SOURCES = $(LIBS_DIR)/unity/unity.c 
 
@@ -90,12 +92,22 @@ $(SOCKET_CLIENT_BIN): $(SOCKET_CLIENT_TEST_SOURCES) $(INCLUDES)
 	mkdir -p $(OUTPUT_DIR)
 	$(CC) $(INCLUDE_FLAGS) $(TEST_SOURCES) $(SOCKET_CLIENT_TEST_SOURCES) -o $@
 
+##### updater.c tests #####
+UPDATER_TEST_SOURCES = ./update/updater_test.c \
+					   $(SRC_DIR)/update/updater.c
+
+UPDATER_BIN = $(OUTPUT_DIR)/updater_test
+$(UPDATER_BIN): $(UPDATER_TEST_SOURCES) $(INCLUDES)
+	mkdir -p $(OUTPUT_DIR)
+	$(CC) $(INCLUDE_FLAGS) $(TEST_SOURCES) $(UPDATER_TEST_SOURCES) -o $@
+
 TEST_TARGETS = $(ESP32_PARSERS_BIN) \
 			   $(PACKET_BIN) \
 			   $(CRC_BIN) \
 			   $(ESP32_BIN) \
 			   $(ESP32_INIT_BIN) \
-			   $(SOCKET_CLIENT_BIN)
+			   $(SOCKET_CLIENT_BIN) \
+			   $(UPDATER_BIN)
 
 unit_tests: $(TEST_TARGETS)
 	@./$(ESP32_PARSERS_BIN)
@@ -104,6 +116,7 @@ unit_tests: $(TEST_TARGETS)
 	@./$(ESP32_BIN)
 	@./$(ESP32_INIT_BIN)
 	@./$(SOCKET_CLIENT_BIN)
+	@./$(UPDATER_BIN)
 
 clean:
 	rm -rf $(OUTPUT_DIR)

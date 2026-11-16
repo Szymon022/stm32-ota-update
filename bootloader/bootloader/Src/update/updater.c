@@ -7,6 +7,8 @@
 #include "stm32f4xx_hal.h"
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
+
 #include "uart.h"
 #include "update/update_request.h"
 
