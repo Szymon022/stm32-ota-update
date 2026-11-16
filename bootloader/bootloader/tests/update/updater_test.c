@@ -929,6 +929,268 @@ void GIVEN_waiting_for_response_WHEN_tick_counter_wraps_around_THEN_timeout_comp
     TEST_ASSERT_EQUAL(UPDATER_ERROR_RESPONSE_TIMEOUT, updater.error);
 }
 
+static Properties mock_props;
+static bool mock_props_result;
+
+static bool get_props_mock(Properties *out)
+{
+    if(!mock_props_result) return false;
+    *out = mock_props;
+    return true;
+}
+
+static void set_props(bool ok, uint8_t app_valid, uint32_t fw_version)
+{
+    memset(&mock_props, 0, sizeof(mock_props));
+    mock_props.app_valid = app_valid;
+    mock_props.fw_version = fw_version;
+    mock_props_result = ok;
+    get_props_fake.custom_fake = get_props_mock;
+}
+
+static FLASH_EraseInitTypeDef captured_erase;
+static uint32_t *captured_sector_error_ptr;
+static HAL_StatusTypeDef erase_result;
+
+static HAL_StatusTypeDef erase_capture(FLASH_EraseInitTypeDef *erase, uint32_t *sector_error)
+{
+    captured_erase = *erase;
+    captured_sector_error_ptr = sector_error;
+    return erase_result;
+}
+
+static void init_verify_state(uint32_t total_size, uint32_t server_version)
+{
+    init_updater(UPDATER_VERIFY_FW_VERSION);
+    updater.fw_version_info.total_size = total_size;
+    updater.fw_version_info.version = server_version;
+}
+
+void GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_is_0_THEN_aborts_with_IMAGE_0_SIZE(void)
+{
+    init_verify_state(0, 5);
+    socket_is_connected_fake.return_val = false;
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_IMAGE_0_SIZE, updater.error);
+    TEST_ASSERT_EQUAL(0, get_props_fake.call_count);
+    TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
+    TEST_ASSERT_EQUAL(1, socket_tick_fake.call_count);
+}
+
+void GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_exceeds_app_area_THEN_aborts_with_IMAGE_TOO_LARGE(void)
+{
+    init_verify_state(FLASH_APP_LEN + 1, 5);
+    socket_is_connected_fake.return_val = false;
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_IMAGE_TOO_LARGE, updater.error);
+    TEST_ASSERT_EQUAL(0, get_props_fake.call_count);
+    TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
+}
+
+void GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_is_exactly_app_area_THEN_accepted(void)
+{
+    init_verify_state(FLASH_APP_LEN, 5);
+    set_props(true, 0, 0);
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_ERASE_STAGING, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
+}
+
+void GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_is_1_THEN_accepted(void)
+{
+    init_verify_state(1, 5);
+    set_props(true, 0, 0);
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_ERASE_STAGING, updater.state);
+}
+
+void GIVEN_VERIFY_FW_VERSION_state_WHEN_size_invalid_AND_socket_connected_THEN_goes_to_START_DISCONNECTING(void)
+{
+    init_verify_state(0, 5);
+    socket_is_connected_fake.return_val = true;
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_START_DISCONNECTING, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_IMAGE_0_SIZE, updater.error);
+}
+
+void GIVEN_VERIFY_FW_VERSION_state_WHEN_get_props_fails_THEN_aborts_with_FLASH(void)
+{
+    init_verify_state(2048, 5);
+    set_props(false, 0, 0);
+    socket_is_connected_fake.return_val = false;
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_FLASH, updater.error);
+    TEST_ASSERT_EQUAL(1, get_props_fake.call_count);
+    TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
+}
+
+void GIVEN_VERIFY_FW_VERSION_state_WHEN_update_needed_THEN_transitions_to_ERASE_STAGING(void)
+{
+    struct { uint8_t app_valid; uint32_t local; uint32_t server; } cases[] = {
+        { 1, 1, 2 }, // newer on the server
+        { 1, 0, 1 },
+        { 0, 5, 2 }, // app not valid: update even though local version is newer
+        { 0, 2, 2 }, // ... or equal
+        { 0, 0, 0 }, // blank device
+    };
+
+    for(uint8_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        RESET_FAKE(HAL_FLASH_Lock);
+        init_verify_state(2048, cases[i].server);
+        set_props(true, cases[i].app_valid, cases[i].local);
+
+        updater_tick(&updater);
+
+        TEST_ASSERT_EQUAL(UPDATER_ERASE_STAGING, updater.state);
+        TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
+        TEST_ASSERT_EQUAL(0, HAL_FLASH_Lock_fake.call_count);
+    }
+}
+
+void GIVEN_VERIFY_FW_VERSION_state_WHEN_update_not_needed_THEN_transitions_to_START_DISCONNECTING_without_error(void)
+{
+    struct { uint32_t local; uint32_t server; } cases[] = {
+        { 2, 2 }, // same version
+        { 3, 2 }, // local is newer
+    };
+
+    for(uint8_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        RESET_FAKE(HAL_FLASH_Lock);
+        init_verify_state(2048, cases[i].server);
+        set_props(true, 1, cases[i].local);
+
+        updater_tick(&updater);
+
+        TEST_ASSERT_EQUAL(UPDATER_START_DISCONNECTING, updater.state);
+        TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error); // not an abort
+        TEST_ASSERT_EQUAL(0, HAL_FLASH_Lock_fake.call_count);
+    }
+}
+
+void GIVEN_VERIFY_FW_VERSION_state_WHEN_update_not_needed_THEN_flash_not_touched(void)
+{
+    init_verify_state(2048, 2);
+    set_props(true, 1, 2);
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(0, HAL_FLASH_Unlock_fake.call_count);
+    TEST_ASSERT_EQUAL(0, HAL_FLASHEx_Erase_fake.call_count);
+    TEST_ASSERT_EQUAL(0, save_props_fake.call_count);
+}
+
+void GIVEN_ERASE_STAGING_state_WHEN_flash_unlock_fails_THEN_aborts_with_FLASH_AND_nothing_erased(void)
+{
+    init_updater(UPDATER_ERASE_STAGING);
+    HAL_FLASH_Unlock_fake.return_val = HAL_ERROR;
+    socket_is_connected_fake.return_val = false;
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_FLASH, updater.error);
+    TEST_ASSERT_EQUAL(0, HAL_FLASHEx_Erase_fake.call_count);
+    TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
+}
+
+void GIVEN_ERASE_STAGING_state_WHEN_erase_fails_THEN_aborts_with_FLASH_AND_flash_locked(void)
+{
+    init_updater(UPDATER_ERASE_STAGING);
+    HAL_FLASH_Unlock_fake.return_val = HAL_OK;
+    erase_result = HAL_ERROR;
+    HAL_FLASHEx_Erase_fake.custom_fake = erase_capture;
+    socket_is_connected_fake.return_val = false;
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_FLASH, updater.error);
+    TEST_ASSERT_EQUAL(1, HAL_FLASHEx_Erase_fake.call_count);
+    TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count); // locked once, by the abort
+}
+
+void GIVEN_ERASE_STAGING_state_WHEN_flash_fails_AND_socket_connected_THEN_goes_to_START_DISCONNECTING(void)
+{
+    init_updater(UPDATER_ERASE_STAGING);
+    HAL_FLASH_Unlock_fake.return_val = HAL_ERROR;
+    socket_is_connected_fake.return_val = true;
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_START_DISCONNECTING, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_FLASH, updater.error);
+}
+
+void GIVEN_ERASE_STAGING_state_WHEN_erase_succeeds_THEN_erases_staging_sectors_AND_locks_flash_AND_transitions_to_START_SEND_GET_FW_CHUNK(void)
+{
+    init_updater(UPDATER_ERASE_STAGING);
+    HAL_FLASH_Unlock_fake.return_val = HAL_OK;
+    erase_result = HAL_OK;
+    memset(&captured_erase, 0, sizeof(captured_erase));
+    captured_sector_error_ptr = NULL;
+    HAL_FLASHEx_Erase_fake.custom_fake = erase_capture;
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_START_SEND_GET_FW_CHUNK, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
+
+    TEST_ASSERT_EQUAL(1, HAL_FLASH_Unlock_fake.call_count);
+    TEST_ASSERT_EQUAL(1, HAL_FLASHEx_Erase_fake.call_count);
+    TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
+
+    // sectors 6 and 7 are the staging area; sectors 4 and 5 are the app and must not be touched
+    TEST_ASSERT_EQUAL(FLASH_TYPEERASE_SECTORS, captured_erase.TypeErase);
+    TEST_ASSERT_EQUAL(FLASH_SECTOR_6, captured_erase.Sector);
+    TEST_ASSERT_EQUAL(2, captured_erase.NbSectors);
+    TEST_ASSERT_EQUAL(FLASH_VOLTAGE_RANGE_3, captured_erase.VoltageRange);
+    TEST_ASSERT_NOT_NULL(captured_sector_error_ptr);
+}
+
+void GIVEN_VERIFY_FW_VERSION_state_WHEN_update_needed_THEN_two_ticks_reach_START_SEND_GET_FW_CHUNK(void)
+{
+    init_verify_state(2048, 5);
+    set_props(true, 1, 3);
+    HAL_FLASH_Unlock_fake.return_val = HAL_OK;
+    erase_result = HAL_OK;
+    HAL_FLASHEx_Erase_fake.custom_fake = erase_capture;
+
+    updater_tick(&updater);
+    TEST_ASSERT_EQUAL(UPDATER_ERASE_STAGING, updater.state);
+
+    updater_tick(&updater);
+    TEST_ASSERT_EQUAL(UPDATER_START_SEND_GET_FW_CHUNK, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
+}
+
+void GIVEN_ERASE_STAGING_state_WHEN_ticked_THEN_socket_ticked_once(void)
+{
+    init_updater(UPDATER_ERASE_STAGING);
+    HAL_FLASH_Unlock_fake.return_val = HAL_OK;
+    erase_result = HAL_OK;
+    HAL_FLASHEx_Erase_fake.custom_fake = erase_capture;
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(1, socket_tick_fake.call_count);
+    TEST_ASSERT_EQUAL_PTR(&client, socket_tick_fake.arg0_val);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1017,6 +1279,30 @@ int main(void)
     RUN_TEST(GIVEN_waiting_for_response_WHEN_exactly_10000ms_elapsed_THEN_still_waiting);
     RUN_TEST(GIVEN_waiting_for_response_WHEN_timeout_exceeded_THEN_aborts_with_RESPONSE_TIMEOUT);
     RUN_TEST(GIVEN_waiting_for_response_WHEN_tick_counter_wraps_around_THEN_timeout_computed_correctly);
+    printf("\n");
+
+    printf("[VERIFY_FW_VERSION]-----------------------------------\n");
+    printf("Image size checks\n");
+    RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_is_0_THEN_aborts_with_IMAGE_0_SIZE);
+    RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_exceeds_app_area_THEN_aborts_with_IMAGE_TOO_LARGE);
+    RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_is_exactly_app_area_THEN_accepted);
+    RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_is_1_THEN_accepted);
+    RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_size_invalid_AND_socket_connected_THEN_goes_to_START_DISCONNECTING);
+
+    printf("Props and update decision\n");
+    RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_get_props_fails_THEN_aborts_with_FLASH);
+    RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_update_needed_THEN_transitions_to_ERASE_STAGING);
+    RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_update_not_needed_THEN_transitions_to_START_DISCONNECTING_without_error);
+    RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_update_not_needed_THEN_flash_not_touched);
+    printf("\n");
+
+    printf("[ERASE_STAGING]---------------------------------------\n");
+    RUN_TEST(GIVEN_ERASE_STAGING_state_WHEN_flash_unlock_fails_THEN_aborts_with_FLASH_AND_nothing_erased);
+    RUN_TEST(GIVEN_ERASE_STAGING_state_WHEN_erase_fails_THEN_aborts_with_FLASH_AND_flash_locked);
+    RUN_TEST(GIVEN_ERASE_STAGING_state_WHEN_flash_fails_AND_socket_connected_THEN_goes_to_START_DISCONNECTING);
+    RUN_TEST(GIVEN_ERASE_STAGING_state_WHEN_erase_succeeds_THEN_erases_staging_sectors_AND_locks_flash_AND_transitions_to_START_SEND_GET_FW_CHUNK);
+    RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_update_needed_THEN_two_ticks_reach_START_SEND_GET_FW_CHUNK);
+    RUN_TEST(GIVEN_ERASE_STAGING_state_WHEN_ticked_THEN_socket_ticked_once);
     printf("\n");
 
     return UNITY_END();
