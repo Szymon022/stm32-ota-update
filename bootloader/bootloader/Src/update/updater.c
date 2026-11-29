@@ -120,7 +120,7 @@ static void state_wait_response(Updater *u)
 
 static void state_start_connecting(Updater *u)
 {
-    SocketTaskStatus status = socket_connect(u->client, OTA_SERVER_IP, OTA_SERVER_PORT);
+    SocketTaskStatus status = socket_connect(u->client, OTA_SERVER_IP, OTA_SERVER_PORT, true);
     if(status == SOCKET_TASK_REJECTED) {
         updater_printf(u, "[UPDATER]: socket_connect task rejected\r\n");
         updater_abort(u, UPDATER_ERROR_LOGIC);

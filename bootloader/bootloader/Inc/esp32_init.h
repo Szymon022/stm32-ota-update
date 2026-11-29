@@ -17,6 +17,10 @@ typedef enum {
     ESP_INIT_WAIT_ENABLING_STATION_MODE,
     ESP_INIT_CONNECTING_WIFI,
     ESP_INIT_WAIT_CONNECTING_WIFI,
+    ESP_INIT_ENABLE_UPDATE_TIME,
+    ESP_INIT_WAIT_ENABLE_UPDATE_TIME,
+    ESP_INIT_APPLYING_CA_CONFIG,
+    ESP_INIT_WAIT_APPLYING_CA_CONFIG,
     ESP_INIT_DONE,
     ESP_INIT_ERROR
 } EspInitState;
@@ -31,6 +35,11 @@ typedef struct {
     bool triggering_reset;
     uint8_t ready_buffer[16];
     uint8_t ready_size;
+
+    bool check_is_global_time_enabled;
+    uint32_t last_timestamp_ms;
+    uint8_t time_retry_counter;
+    bool time_query_pending;
 
     char *wifi_ssid;
     char *wifi_passwd;
