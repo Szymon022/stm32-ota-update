@@ -9,6 +9,7 @@
 #include <string.h>
 
 #define AT_TCP_CONNECT(ip, port) "AT+CIPSTART=\"TCP\",\"%s\",%s\r\n", (ip), (port)
+#define AT_SSL_CONNECT(ip, port) "AT+CIPSTART=\"SSL\",\"%s\",%s\r\n", (ip), (port)
 #define AT_TCP_CLOSE "AT+CIPCLOSE\r\n"
 #define AT_TCP_CLOSE_LENGTH (sizeof(AT_TCP_CLOSE) - 1)
 
@@ -382,13 +383,19 @@ void socket_tick(SocketClient *client)
     esp32_tick(client->esp32);
 }
 
-SocketTaskStatus socket_connect(SocketClient *client, const char *ip, const char *port)
+SocketTaskStatus socket_connect(SocketClient *client, const char *ip, const char *port, bool with_ssl)
 {
     if(!client || !ip || !port) return SOCKET_TASK_REJECTED;
     if(socket_is_connected(client)) return SOCKET_TASK_REJECTED;
     if(client->state != SOCKET_IDLE) return SOCKET_TASK_BUSY;
 
-    uint16_t length = snprintf((char *)client->send_buffer, sizeof(client->send_buffer), AT_TCP_CONNECT(ip, port));
+    uint16_t length = 0 ;
+    if(with_ssl) {
+        length = snprintf((char *)client->send_buffer, sizeof(client->send_buffer), AT_SSL_CONNECT(ip, port));
+    } else {
+        length = snprintf((char *)client->send_buffer, sizeof(client->send_buffer), AT_TCP_CONNECT(ip, port));
+    }
+
     client->send_length = length;
 
     Esp32TaskStatus status = esp32_send_at_command_async(client->esp32, client->send_buffer, client->send_length, on_connect_response, 5000);

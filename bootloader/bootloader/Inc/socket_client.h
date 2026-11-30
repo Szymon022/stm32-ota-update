@@ -74,7 +74,7 @@ typedef struct {
 bool socket_init(SocketClient *client, Esp32 *esp32, SocketConnectionCallback connection_callback, SocketClientDataReceived data_callback, void *context);
 void socket_tick(SocketClient *client);
 
-SocketTaskStatus socket_connect(SocketClient *client, const char *ip, const char *port);
+SocketTaskStatus socket_connect(SocketClient *client, const char *ip, const char *port, bool with_ssl);
 SocketTaskStatus socket_disconnect(SocketClient *client);
 
 bool socket_is_connected(const SocketClient *client);
