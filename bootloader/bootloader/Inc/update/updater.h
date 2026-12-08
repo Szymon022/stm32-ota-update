@@ -70,6 +70,8 @@ typedef struct {
     uint8_t request_buffer[64];
     uint16_t request_length;
     uint32_t request_send_timestamp;
+
+    uint8_t download_bank;
 } Updater;
 
 bool updater_init(Updater *updater, SocketClient *client, Uart *logger);

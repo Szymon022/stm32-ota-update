@@ -24,16 +24,18 @@ void bootloader(void) {
 static bool is_app_bootable(void)
 {
     Properties props;
-    if(!get_props(&props) || props.app0_valid != 1) {
+    BankInfo *bank = &props.banks[0];
+
+    if(!get_props(&props) || bank->state != BANK_CONFIRMED) {
         return false;
     }
 
-    if(props.app0_fw_length == 0 || props.app0_fw_length > FLASH_APP0_LEN) {
+    if(bank->length == 0 || bank->length > FLASH_APP0_LEN) {
         return false;
     }
 
     const uint8_t *app_bytes = (const uint8_t *)FLASH_APP0_ADDR;
-    if(crc32_calc(app_bytes, props.app0_fw_length) != props.app0_fw_crc) {
+    if(crc32_calc(app_bytes, bank->length) != bank->crc32) {
         return false;
     }
 

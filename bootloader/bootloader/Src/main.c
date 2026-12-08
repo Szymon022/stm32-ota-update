@@ -221,19 +221,21 @@ int main(void)
                 break;
             }
 
-            if(props.app0_valid == 0) {
-                UART_WRITE_LITERAL(&lenovo_uart, "app_valid==false, unable to boot\r\n");
+            BankInfo *bank = &props.banks[0];
+
+            if(bank->state != BANK_CONFIRMED) {
+                UART_WRITE_LITERAL(&lenovo_uart, "bank_state != BANK_CONFIRMED, unable to boot\r\n");
                 app_state = APP_IDLE;
                 break;
             }
 
-            if(props.app0_fw_length == 0 || props.app0_fw_length > FLASH_APP0_LEN) {
+            if(bank->length == 0 || bank->length > FLASH_APP0_LEN) {
                 UART_WRITE_LITERAL(&lenovo_uart, "invalid fw length. unable to boot\r\n");
                 app_state = APP_IDLE;
                 break;
             }
 
-            if(props.app0_fw_crc != crc32_calc((const uint8_t *)FLASH_APP0_ADDR, props.app0_fw_length)) {
+            if(bank->crc32 != crc32_calc((const uint8_t *)FLASH_APP0_ADDR, bank->length)) {
                 UART_WRITE_LITERAL(&lenovo_uart, "Invalid app image crc. unable to boot\r\n");
                 app_state = APP_IDLE;
                 break;

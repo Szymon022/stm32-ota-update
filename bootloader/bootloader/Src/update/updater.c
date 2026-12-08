@@ -188,12 +188,27 @@ static void state_verify_fw_version(Updater *u)
         updater_abort(u, UPDATER_ERROR_FLASH);
         return;
     }
+
+    FwVersionInfo *info = &u->fw_version_info;
+
+    u->download_bank = 1 - props.active_bank;
+    uint32_t max_bank_length = u->download_bank == 0 ? FLASH_APP0_LEN : FLASH_APP1_LEN;
+
+    if(info->total_size > max_bank_length) {
+        updater_printf(u, "[UPDATER]: Firmware image too large (APP_BANK_%d=%d bytes, Received=%d bytes). Aborting update.\r\n",
+                u->download_bank, max_bank_length, info->total_size);
+        updater_abort(u, UPDATER_ERROR_IMAGE_TOO_LARGE);
+        return;
+    }
     
-    if(!props.app0_valid || props.app0_fw_version < u->fw_version_info.version) {
-        updater_printf(u, "[UPDATER]: Needs update. Local version=%d. Server version=%d. Erasing staging\r\n", props.app0_fw_version, u->fw_version_info.version);
+    BankInfo *current_bank = &props.banks[props.active_bank];
+    uint32_t current_version = current_bank->version;
+
+    if(current_bank->state != BANK_CONFIRMED || current_version < info->version) {
+        updater_printf(u, "[UPDATER]: Needs update. Local version=%d. Server version=%d. Erasing staging\r\n", current_version, info->version);
         u->state = UPDATER_ERASE_STAGING;
     } else {
-        updater_printf(u, "[UPDATER]: Update not needed: Local version=%d. Server version=%d. [app_valid=%d]. Aborting update\r\n", props.app0_fw_version, u->fw_version_info.version, props.app0_valid);
+        updater_printf(u, "[UPDATER]: Update not needed: Local version=%d. Server version=%d. [bank_state=%d]. Aborting update\r\n", current_version, info->version, current_bank->state);
         u->state = UPDATER_START_DISCONNECTING;
     }
 }
@@ -328,8 +343,8 @@ static void state_cpy_staging_to_app(Updater *u)
         return;
     }
 
-    if(props.app0_valid) {
-        props.app0_valid = 0;
+    if(props.banks[0].state == BANK_CONFIRMED) {
+        props.banks[0].state = BANK_PENDING;
         if(!save_props(&props)) {
             updater_printf(u, "[UPDATER]: Failed to invalidate app.\r\n");
             updater_abort(u, UPDATER_ERROR_FLASH);
@@ -400,18 +415,21 @@ static void state_update_metadata(Updater *u)
         return;
     }
 
-    props.app0_fw_version = u->fw_version_info.version;
-    props.app0_fw_length = u->fw_version_info.total_size;
-    props.app0_fw_crc = u->fw_version_info.crc32;
-    props.app0_valid = 1;
+    FwVersionInfo *info = &u->fw_version_info;
+
+    BankInfo *bank = &props.banks[0];
+    bank->version = info->version;
+    bank->length = info->total_size;
+    bank->crc32 = info->crc32;
+    bank->state = BANK_CONFIRMED;
 
     if(!save_props(&props)) {
         updater_printf(u, "[UPDATER]: Failed to save props. Aborting update.\r\n");
         updater_abort(u, UPDATER_ERROR_FLASH);
         return;
     }
-    updater_printf(u, "[UPDATER]: Saved props fw_version=%d, fw_length=%d, fw_crc=%08lX, app_valid=%d\r\n", 
-            props.app0_fw_version, props.app0_fw_length, props.app0_fw_crc, props.app0_valid);
+    updater_printf(u, "[UPDATER]: Saved props fw_version=%d, fw_length=%d, fw_crc=%08lX, bank_state=%d\r\n", 
+            bank->version, bank->length, bank->crc32, bank->state);
 
     u->state = UPDATER_START_DISCONNECTING;
 }
