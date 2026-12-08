@@ -132,9 +132,9 @@ void GIVEN_NULL_ptrs_WHEN_socket_connect_called_THEN_SOCKET_TASK_REJECTED_return
 {
     socket_init(&client, &dummy_esp32, spy_connection_callback, spy_data_callback, NULL);
 
-    TEST_ASSERT_EQUAL(SOCKET_TASK_REJECTED, socket_connect(NULL, "192.168.1.1", "8080"));
-    TEST_ASSERT_EQUAL(SOCKET_TASK_REJECTED, socket_connect(&client, NULL, "8080"));
-    TEST_ASSERT_EQUAL(SOCKET_TASK_REJECTED, socket_connect(&client, "192.168.1.1", NULL));
+    TEST_ASSERT_EQUAL(SOCKET_TASK_REJECTED, socket_connect(NULL, "192.168.1.1", "8080", false));
+    TEST_ASSERT_EQUAL(SOCKET_TASK_REJECTED, socket_connect(&client, NULL, "8080", false));
+    TEST_ASSERT_EQUAL(SOCKET_TASK_REJECTED, socket_connect(&client, "192.168.1.1", NULL, false));
 
     TEST_ASSERT_EQUAL(0, esp32_send_at_command_async_fake.call_count);
 }
@@ -146,7 +146,7 @@ void GIVEN_client_in_invalid_state_WHEN_socket_connect_called_THEN_SOCKET_TASK_B
     // Any state other than SOCKET_IDLE must reject
     client.state = SOCKET_SENDING;
 
-    SocketTaskStatus res = socket_connect(&client, "192.168.1.10", "5000");
+    SocketTaskStatus res = socket_connect(&client, "192.168.1.10", "5000", false);
 
     TEST_ASSERT_EQUAL(SOCKET_TASK_BUSY, res);
     TEST_ASSERT_EQUAL(SOCKET_DISCONNECTED, client.connection_state);
@@ -159,7 +159,7 @@ void GIVEN_client_already_connected_WHEN_socket_connect_called_THEN_SOCKET_TASK_
     client.connection_state = SOCKET_CONNECTED;
     client.state = SOCKET_IDLE;
 
-    SocketTaskStatus res = socket_connect(&client, "10.0.0.1", "1234");
+    SocketTaskStatus res = socket_connect(&client, "10.0.0.1", "1234", false);
 
     TEST_ASSERT_EQUAL(SOCKET_TASK_REJECTED, res);
     TEST_ASSERT_EQUAL(SOCKET_CONNECTED, client.connection_state);
@@ -176,7 +176,7 @@ void WHEN_socket_connect_called_THEN_send_command_set_properly(void)
     char expected_cmd[] = "AT+CIPSTART=\"TCP\",\"192.168.1.50\",9000\r\n";
     uint16_t expected_len = strlen(expected_cmd);
 
-    socket_connect(&client, ip, port);
+    socket_connect(&client, ip, port, false);
 
     TEST_ASSERT_EQUAL(1, esp32_send_at_command_async_fake.call_count);
     TEST_ASSERT_EQUAL_PTR(&dummy_esp32, esp32_send_at_command_async_fake.arg0_val);
@@ -193,7 +193,7 @@ void WHEN_socket_connect_called_AND_scheduled_command_send_THEN_SOCKET_TASK_STAR
     socket_init(&client, &dummy_esp32, spy_connection_callback, spy_data_callback, NULL);
     esp32_send_at_command_async_fake.return_val = ESP32_TASK_STARTED;
 
-    SocketTaskStatus res = socket_connect(&client, "192.168.1.1", "80");
+    SocketTaskStatus res = socket_connect(&client, "192.168.1.1", "80", false);
 
     TEST_ASSERT_EQUAL(SOCKET_TASK_STARTED, res);
     TEST_ASSERT_EQUAL(SOCKET_CONNECTING, client.connection_state);
@@ -204,7 +204,7 @@ void WHEN_socket_connect_called_AND_esp_busy_THEN_SOCKET_TASK_BUSY_returned_AND_
     socket_init(&client, &dummy_esp32, spy_connection_callback, spy_data_callback, NULL);
     esp32_send_at_command_async_fake.return_val = ESP32_TASK_BUSY;
 
-    SocketTaskStatus res = socket_connect(&client, "192.168.1.1", "80");
+    SocketTaskStatus res = socket_connect(&client, "192.168.1.1", "80", false);
 
     TEST_ASSERT_EQUAL(SOCKET_TASK_BUSY, res);
     TEST_ASSERT_EQUAL(SOCKET_DISCONNECTED, client.connection_state);
@@ -215,7 +215,7 @@ void WHEN_socket_connect_called_AND_esp_rejected_send_THEN_SOCKET_TASK_REJECTED_
     socket_init(&client, &dummy_esp32, spy_connection_callback, spy_data_callback, NULL);
     esp32_send_at_command_async_fake.return_val = ESP32_TASK_REJECTED;
 
-    SocketTaskStatus res = socket_connect(&client, "192.168.1.1", "80");
+    SocketTaskStatus res = socket_connect(&client, "192.168.1.1", "80", false);
 
     TEST_ASSERT_EQUAL(SOCKET_TASK_REJECTED, res);
     TEST_ASSERT_EQUAL(SOCKET_DISCONNECTED, client.connection_state);
@@ -224,7 +224,7 @@ void WHEN_socket_connect_called_AND_esp_rejected_send_THEN_SOCKET_TASK_REJECTED_
 void GIVEN_SOCKET_CONNECTING_state_WHEN_on_connect_response_receives_OK_THEN_transitions_to_CONNECTED_AND_connection_callback_fired(void)
 {
     socket_init(&client, &dummy_esp32, spy_connection_callback, spy_data_callback, (void *)0x1234);
-    socket_connect(&client, "192.168.1.1", "80");
+    socket_connect(&client, "192.168.1.1", "80", false);
 
     // Extract captured AT callback from esp32_send_at_command_async
     Esp32AtCallback cb = esp32_send_at_command_async_fake.arg3_val;
@@ -241,7 +241,7 @@ void GIVEN_SOCKET_CONNECTING_state_WHEN_on_connect_response_receives_OK_THEN_tra
 void GIVEN_SOCKET_CONNECTING_state_WHEN_on_connect_response_receives_error_THEN_transitions_to_DISCONNECTED_AND_connection_callback_fired(void)
 {
     socket_init(&client, &dummy_esp32, spy_connection_callback, spy_data_callback, (void *)0x1234);
-    socket_connect(&client, "192.168.1.1", "80");
+    socket_connect(&client, "192.168.1.1", "80", false);
 
     Esp32AtCallback cb = esp32_send_at_command_async_fake.arg3_val;
     TEST_ASSERT_NOT_NULL(cb);

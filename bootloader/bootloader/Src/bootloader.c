@@ -24,30 +24,30 @@ void bootloader(void) {
 static bool is_app_bootable(void)
 {
     Properties props;
-    if(!get_props(&props) || props.app_valid != 1) {
+    if(!get_props(&props) || props.app0_valid != 1) {
         return false;
     }
 
-    if(props.fw_length == 0 || props.fw_length > FLASH_APP_LEN) {
+    if(props.app0_fw_length == 0 || props.app0_fw_length > FLASH_APP0_LEN) {
         return false;
     }
 
-    const uint8_t *app_bytes = (const uint8_t *)FLASH_APP_ADDR;
-    if(crc32_calc(app_bytes, props.fw_length) != props.fw_crc) {
+    const uint8_t *app_bytes = (const uint8_t *)FLASH_APP0_ADDR;
+    if(crc32_calc(app_bytes, props.app0_fw_length) != props.app0_fw_crc) {
         return false;
     }
 
-    const uint32_t *vector_table = (const uint32_t *)FLASH_APP_ADDR;
+    const uint32_t *vector_table = (const uint32_t *)FLASH_APP0_ADDR;
     uint32_t sp = vector_table[0];
     uint32_t reset = vector_table[1];
 
     if(sp < 0x20000000u || sp > 0x20020000u) return false;
-    if(reset < FLASH_APP_ADDR || reset >= FLASH_APP_ADDR + FLASH_APP_LEN || !(reset & 1u)) return false;
+    if(reset < FLASH_APP0_ADDR || reset >= FLASH_APP0_ADDR + FLASH_APP0_LEN || !(reset & 1u)) return false;
     return true;
 }
 
 static void jump_to_main(void) {
-    uint32_t *app_vector_table = (uint32_t*)FLASH_APP_ADDR;
+    uint32_t *app_vector_table = (uint32_t*)FLASH_APP0_ADDR;
 
     uint32_t sp = app_vector_table[0];
     uint32_t reset_handler_address = app_vector_table[1];
@@ -71,7 +71,7 @@ static void jump_to_main(void) {
         NVIC->ICPR[i] = 0xFFFFFFFFu;
     }
 
-    SCB->VTOR = FLASH_APP_ADDR;
+    SCB->VTOR = FLASH_APP0_ADDR;
     __set_MSP(sp);
     __DSB();
     __ISB();

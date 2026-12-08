@@ -14,9 +14,16 @@ bool get_props(Properties *props)
 
     if(props->magic != PROPS_MAGIC) {
         memset(props, 0, sizeof(Properties));
-    } else if(props->app_valid != 1) {
-        props->app_valid = 0;
+    } 
+
+    if(props->app0_valid != 1) {
+        props->app0_valid = 0;
     }
+
+    if(props->app1_valid != 1) {
+        props->app1_valid = 0;
+    }
+
     return true;
 }
 

@@ -23,8 +23,8 @@ FAKE_VALUE_FUNC(HAL_StatusTypeDef, HAL_FLASHEx_Erase, FLASH_EraseInitTypeDef *, 
 
 FAKE_VALUE_FUNC(uint16_t, uart_write, Uart *, const uint8_t *, const uint16_t);
 
-FAKE_VALUE_FUNC(bool, socket_is_connected, const SocketClient *);                              // GUESS: maybe const SocketClient *
-FAKE_VALUE_FUNC(SocketTaskStatus, socket_connect, SocketClient *, const char *, const char *); // GUESS: ip/port types
+FAKE_VALUE_FUNC(bool, socket_is_connected, const SocketClient *);
+FAKE_VALUE_FUNC(SocketTaskStatus, socket_connect, SocketClient *, const char *, const char *, bool);
 FAKE_VALUE_FUNC(SocketTaskStatus, socket_send, SocketClient *, uint8_t *, uint16_t, SendCallback);
 FAKE_VALUE_FUNC(SocketTaskStatus, socket_disconnect, SocketClient *);
 FAKE_VOID_FUNC(socket_tick, SocketClient *);
@@ -942,8 +942,8 @@ static bool get_props_mock(Properties *out)
 static void set_props(bool ok, uint8_t app_valid, uint32_t fw_version)
 {
     memset(&mock_props, 0, sizeof(mock_props));
-    mock_props.app_valid = app_valid;
-    mock_props.fw_version = fw_version;
+    mock_props.app0_valid = app_valid;
+    mock_props.app0_fw_version = fw_version;
     mock_props_result = ok;
     get_props_fake.custom_fake = get_props_mock;
 }
@@ -982,7 +982,7 @@ void GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_is_0_THEN_aborts_with_IMAGE_0
 
 void GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_exceeds_app_area_THEN_aborts_with_IMAGE_TOO_LARGE(void)
 {
-    init_verify_state(FLASH_APP_LEN + 1, 5);
+    init_verify_state(FLASH_APP0_LEN + 1, 5);
     socket_is_connected_fake.return_val = false;
 
     updater_tick(&updater);
@@ -995,7 +995,7 @@ void GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_exceeds_app_area_THEN_aborts_
 
 void GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_is_exactly_app_area_THEN_accepted(void)
 {
-    init_verify_state(FLASH_APP_LEN, 5);
+    init_verify_state(FLASH_APP0_LEN, 5);
     set_props(true, 0, 0);
 
     updater_tick(&updater);
@@ -1884,7 +1884,7 @@ void GIVEN_CPY_STAGING_TO_APP_state_WHEN_everything_succeeds_THEN_app_replaced_A
 
     // staging content is written to the app address, for the received size
     TEST_ASSERT_EQUAL(1, flash_write_fake.call_count);
-    TEST_ASSERT_EQUAL_HEX32(FLASH_APP_ADDR, flash_write_fake.arg0_val);
+    TEST_ASSERT_EQUAL_HEX32(FLASH_APP0_ADDR, flash_write_fake.arg0_val);
     TEST_ASSERT_EQUAL_PTR((void *)(uintptr_t)FLASH_STAGING_ADDR, flash_write_fake.arg1_val);
     TEST_ASSERT_EQUAL(3000, flash_write_fake.arg2_val);
 
@@ -1912,7 +1912,7 @@ void GIVEN_CPY_STAGING_TO_APP_state_WHEN_app_is_valid_THEN_it_is_invalidated_bef
     TEST_ASSERT_EQUAL_PTR((void *)socket_tick,        fff.call_history[6]);
 
     TEST_ASSERT_EQUAL(1, save_props_fake.call_count);
-    TEST_ASSERT_EQUAL(0, saved_props.app_valid);
+    TEST_ASSERT_EQUAL(0, saved_props.app0_valid);
 }
 
 void GIVEN_CPY_STAGING_TO_APP_state_WHEN_app_already_invalid_THEN_props_not_saved_again(void)
@@ -2048,7 +2048,7 @@ void GIVEN_VERIFY_APP_state_WHEN_crc_matches_THEN_transitions_to_UPDATE_METADATA
 
     // crc is computed over the app area, for the announced size only
     TEST_ASSERT_EQUAL(1, crc32_calc_fake.call_count);
-    TEST_ASSERT_EQUAL_PTR((void *)(uintptr_t)FLASH_APP_ADDR, crc32_calc_fake.arg0_val);
+    TEST_ASSERT_EQUAL_PTR((void *)(uintptr_t)FLASH_APP0_ADDR, crc32_calc_fake.arg0_val);
     TEST_ASSERT_EQUAL(3000, crc32_calc_fake.arg1_val);
 
     TEST_ASSERT_EQUAL(0, HAL_FLASH_Lock_fake.call_count);
@@ -2129,10 +2129,10 @@ void GIVEN_UPDATE_METADATA_state_WHEN_props_saved_THEN_new_firmware_recorded_AND
     TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
 
     TEST_ASSERT_EQUAL(1, save_props_fake.call_count);
-    TEST_ASSERT_EQUAL(9, saved_props.fw_version);
-    TEST_ASSERT_EQUAL(3000, saved_props.fw_length);
-    TEST_ASSERT_EQUAL_HEX32(GOOD_CRC, saved_props.fw_crc);
-    TEST_ASSERT_EQUAL(1, saved_props.app_valid);
+    TEST_ASSERT_EQUAL(9, saved_props.app0_fw_version);
+    TEST_ASSERT_EQUAL(3000, saved_props.app0_fw_length);
+    TEST_ASSERT_EQUAL_HEX32(GOOD_CRC, saved_props.app0_fw_crc);
+    TEST_ASSERT_EQUAL(1, saved_props.app0_valid);
 
     TEST_ASSERT_EQUAL(0, HAL_FLASH_Lock_fake.call_count); // not an abort
     TEST_ASSERT_EQUAL(1, socket_tick_fake.call_count);
@@ -2200,8 +2200,8 @@ void GIVEN_downloaded_image_WHEN_updater_ticked_through_verify_copy_and_metadata
     TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
     TEST_ASSERT_EQUAL(1, flash_write_fake.call_count);
     TEST_ASSERT_EQUAL(1, HAL_FLASHEx_Erase_fake.call_count);
-    TEST_ASSERT_EQUAL(1, saved_props.app_valid); // last save_props() call is the metadata update
-    TEST_ASSERT_EQUAL(4, saved_props.fw_version);
+    TEST_ASSERT_EQUAL(1, saved_props.app0_valid); // last save_props() call is the metadata update
+    TEST_ASSERT_EQUAL(4, saved_props.app0_fw_version);
     TEST_ASSERT_EQUAL(0, HAL_FLASH_Lock_fake.call_count - HAL_FLASH_Unlock_fake.call_count); // every unlock is paired with a lock
 }
 
@@ -2504,10 +2504,10 @@ void GIVEN_idle_updater_WHEN_update_started_AND_server_has_newer_firmware_THEN_t
     TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
 
     // new firmware recorded
-    TEST_ASSERT_EQUAL(7, saved_props.fw_version);
-    TEST_ASSERT_EQUAL(2048, saved_props.fw_length);
-    TEST_ASSERT_EQUAL_HEX32(0xDEADBEEFu, saved_props.fw_crc);
-    TEST_ASSERT_EQUAL(1, saved_props.app_valid);
+    TEST_ASSERT_EQUAL(7, saved_props.app0_fw_version);
+    TEST_ASSERT_EQUAL(2048, saved_props.app0_fw_length);
+    TEST_ASSERT_EQUAL_HEX32(0xDEADBEEFu, saved_props.app0_fw_crc);
+    TEST_ASSERT_EQUAL(1, saved_props.app0_valid);
 
     // flash is never left unlocked, and nothing aborted
     TEST_ASSERT_EQUAL(HAL_FLASH_Unlock_fake.call_count, HAL_FLASH_Lock_fake.call_count);

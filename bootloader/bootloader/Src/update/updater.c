@@ -175,9 +175,9 @@ static void state_verify_fw_version(Updater *u)
         return;
     }
 
-    if(u->fw_version_info.total_size > FLASH_STAGING_LEN || u->fw_version_info.total_size > FLASH_APP_LEN) {
+    if(u->fw_version_info.total_size > FLASH_STAGING_LEN || u->fw_version_info.total_size > FLASH_APP0_LEN) {
         updater_printf(u, "[UPDATER]: Firmware image too large (FLASH_STAGING_LEN=%d, FLASH_APP_LEN=%d. Received=%d). Aborting update.\r\n",
-                FLASH_STAGING_LEN, FLASH_APP_LEN, u->fw_version_info.total_size);
+                FLASH_STAGING_LEN, FLASH_APP0_LEN, u->fw_version_info.total_size);
         updater_abort(u, UPDATER_ERROR_IMAGE_TOO_LARGE);
         return;
     } 
@@ -189,11 +189,11 @@ static void state_verify_fw_version(Updater *u)
         return;
     }
     
-    if(!props.app_valid || props.fw_version < u->fw_version_info.version) {
-        updater_printf(u, "[UPDATER]: Needs update. Local version=%d. Server version=%d. Erasing staging\r\n", props.fw_version, u->fw_version_info.version);
+    if(!props.app0_valid || props.app0_fw_version < u->fw_version_info.version) {
+        updater_printf(u, "[UPDATER]: Needs update. Local version=%d. Server version=%d. Erasing staging\r\n", props.app0_fw_version, u->fw_version_info.version);
         u->state = UPDATER_ERASE_STAGING;
     } else {
-        updater_printf(u, "[UPDATER]: Update not needed: Local version=%d. Server version=%d. [app_valid=%d]. Aborting update\r\n", props.fw_version, u->fw_version_info.version, props.app_valid);
+        updater_printf(u, "[UPDATER]: Update not needed: Local version=%d. Server version=%d. [app_valid=%d]. Aborting update\r\n", props.app0_fw_version, u->fw_version_info.version, props.app0_valid);
         u->state = UPDATER_START_DISCONNECTING;
     }
 }
@@ -328,8 +328,8 @@ static void state_cpy_staging_to_app(Updater *u)
         return;
     }
 
-    if(props.app_valid) {
-        props.app_valid = 0;
+    if(props.app0_valid) {
+        props.app0_valid = 0;
         if(!save_props(&props)) {
             updater_printf(u, "[UPDATER]: Failed to invalidate app.\r\n");
             updater_abort(u, UPDATER_ERROR_FLASH);
@@ -357,7 +357,7 @@ static void state_cpy_staging_to_app(Updater *u)
     }
 
     uint8_t *staging_bytes = (uint8_t *)FLASH_STAGING_ADDR;
-    bool success = flash_write(FLASH_APP_ADDR, staging_bytes, u->fw_bytes_received);
+    bool success = flash_write(FLASH_APP0_ADDR, staging_bytes, u->fw_bytes_received);
 
     if(success) {
         updater_printf(u, "[UPDATER]: Copied staging to app.\r\n");
@@ -372,7 +372,7 @@ static void state_cpy_staging_to_app(Updater *u)
 
 static void state_verify_app(Updater *u)
 {
-    uint32_t app_crc = crc32_calc((uint8_t *)FLASH_APP_ADDR, u->fw_version_info.total_size);
+    uint32_t app_crc = crc32_calc((uint8_t *)FLASH_APP0_ADDR, u->fw_version_info.total_size);
     if(app_crc == u->fw_version_info.crc32) {
         updater_printf(u, "[UPDATER]: App crc verified.\r\n");
         u->copy_retries = 0;
@@ -400,10 +400,10 @@ static void state_update_metadata(Updater *u)
         return;
     }
 
-    props.fw_version = u->fw_version_info.version;
-    props.fw_length = u->fw_version_info.total_size;
-    props.fw_crc = u->fw_version_info.crc32;
-    props.app_valid = 1;
+    props.app0_fw_version = u->fw_version_info.version;
+    props.app0_fw_length = u->fw_version_info.total_size;
+    props.app0_fw_crc = u->fw_version_info.crc32;
+    props.app0_valid = 1;
 
     if(!save_props(&props)) {
         updater_printf(u, "[UPDATER]: Failed to save props. Aborting update.\r\n");
@@ -411,7 +411,7 @@ static void state_update_metadata(Updater *u)
         return;
     }
     updater_printf(u, "[UPDATER]: Saved props fw_version=%d, fw_length=%d, fw_crc=%08lX, app_valid=%d\r\n", 
-            props.fw_version, props.fw_length, props.fw_crc, props.app_valid);
+            props.app0_fw_version, props.app0_fw_length, props.app0_fw_crc, props.app0_valid);
 
     u->state = UPDATER_START_DISCONNECTING;
 }
