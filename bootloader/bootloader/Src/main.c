@@ -169,23 +169,23 @@ int main(void)
   }
 
   if(init.state == ESP_INIT_ERROR) {
-      UART_WRITE_LITERAL(&lenovo_uart, "ESP INIT ERROR\r\n");
+      UART_WRITE_LITERAL(&lenovo_uart, "[BOOTLOADER]: ESP INIT ERROR\r\n");
   } else {
-      UART_WRITE_LITERAL(&lenovo_uart, "ESP INIT DONE\r\n");
+      UART_WRITE_LITERAL(&lenovo_uart, "[BOOTLOADER]: ESP INIT DONE\r\n");
   }
 
   static SocketClient sc;
   if(!socket_init(&sc, &esp32, NULL, NULL, &sc)) {
       Error_Handler();
   }
-  UART_WRITE_LITERAL(&lenovo_uart, "Initialized SocketClient\r\n");
+  UART_WRITE_LITERAL(&lenovo_uart, "[BOOTLOADER]: Initialized SocketClient\r\n");
 
   static Updater u;
 
   if(!updater_init(&u, &sc, &lenovo_uart)) {
       Error_Handler();
   }
-  UART_WRITE_LITERAL(&lenovo_uart, "Initialized Updater\r\n");
+  UART_WRITE_LITERAL(&lenovo_uart, "[BOOTLOADER]: Initialized Updater\r\n");
 
   while (1)
   {
@@ -203,10 +203,10 @@ int main(void)
         case APP_UPDATING:
         {
             if(u.state == UPDATER_ERROR) {
-                UART_WRITE_LITERAL(&lenovo_uart, "Updater finished in error state\r\n");
-                app_state = APP_IDLE;
+                UART_WRITE_LITERAL(&lenovo_uart, "[BOOTLOADER]: Updater finished work with error\r\n");
+                app_state = APP_VERYFING_BOOT;
             } else if(u.state == UPDATER_FINISHED) {
-                UART_WRITE_LITERAL(&lenovo_uart, "Updater finished work\r\n");
+                UART_WRITE_LITERAL(&lenovo_uart, "[BOOTLOADER]: Updater finished work\r\n");
                 app_state = APP_VERYFING_BOOT;
             }
             break;
@@ -216,32 +216,32 @@ int main(void)
         {
             Properties props;
             if(!get_props(&props)) {
-                UART_WRITE_LITERAL(&lenovo_uart, "Failed to get props at APP_VERYFING_BOOT\r\n");
+                UART_WRITE_LITERAL(&lenovo_uart, "[BOOTLOADER]: Failed to get props at APP_VERYFING_BOOT\r\n");
                 app_state = APP_IDLE;
                 break;
             }
 
-            BankInfo *bank = &props.banks[0];
+            BankInfo *active_bank = &props.banks[props.active_bank];
 
-            if(bank->state != BANK_CONFIRMED) {
-                UART_WRITE_LITERAL(&lenovo_uart, "bank_state != BANK_CONFIRMED, unable to boot\r\n");
+            if(active_bank->state != BANK_CONFIRMED) {
+                UART_WRITE_LITERAL(&lenovo_uart, "[BOOTLOADER]: bank_state != BANK_CONFIRMED, unable to boot\r\n");
                 app_state = APP_IDLE;
                 break;
             }
 
-            if(bank->length == 0 || bank->length > FLASH_APP0_LEN) {
-                UART_WRITE_LITERAL(&lenovo_uart, "invalid fw length. unable to boot\r\n");
+            if(active_bank->length == 0 || active_bank->length > flash_bank_length(props.active_bank)) {
+                UART_WRITE_LITERAL(&lenovo_uart, "[BOOTLOADER]: Invalid firmware length. Unable to boot\r\n");
                 app_state = APP_IDLE;
                 break;
             }
 
-            if(bank->crc32 != crc32_calc((const uint8_t *)FLASH_APP0_ADDR, bank->length)) {
-                UART_WRITE_LITERAL(&lenovo_uart, "Invalid app image crc. unable to boot\r\n");
+            if(active_bank->crc32 != crc32_calc((const uint8_t *)flash_bank_addr(props.active_bank), active_bank->length)) {
+                UART_WRITE_LITERAL(&lenovo_uart, "[BOOTLOADER]: Invalid app image crc. Unable to boot\r\n");
                 app_state = APP_IDLE;
                 break;
             }
 
-            UART_WRITE_LITERAL(&lenovo_uart, "App image checks passed\r\n");
+            UART_WRITE_LITERAL(&lenovo_uart, "[BOOTLOADER]: Veryfied app image\r\n");
 
             app_state = APP_BOOTING;
             break;
@@ -249,18 +249,18 @@ int main(void)
 
         case APP_BOOTING:
         {
-            UART_WRITE_LITERAL(&lenovo_uart, "Booting...\r\n");
+            UART_WRITE_LITERAL(&lenovo_uart, "[BOOTLOADER]: Booting...\r\n");
             HAL_Delay(1000);
             bootloader();
 
             // this will execute only if bootloader() returned, so only when app is bootable
-            UART_WRITE_LITERAL(&lenovo_uart, "Failed to boot.\r\n");
+            UART_WRITE_LITERAL(&lenovo_uart, "[BOOTLOADER]: Failed to boot.\r\n");
             app_state = APP_IDLE;
         }
 
         default:
         {
-            UART_WRITE_LITERAL(&lenovo_uart, "Unknown app state\r\n");
+            UART_WRITE_LITERAL(&lenovo_uart, "[BOOTLOADER]: Unknown app state\r\n");
             Error_Handler();
         }
     }
