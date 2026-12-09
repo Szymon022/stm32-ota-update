@@ -3,16 +3,24 @@ APP_DIR = ./app/app
 LIBS_DIR = ./libs
 SHARED_DIR = ./shared
 
-.PHONY: clean flash bootloader app tests shared_tests bootloader_tests compiledb
+.PHONY: clean flash bootloader app app_bank0 app_bank1 flash_bootloader flash_app0 tests shared_tests bootloader_tests compiledb
 
 bootloader:
-	make -C $(BOOTLOADER_DIR) -f STM32Make.make
+	$(MAKE) -C $(BOOTLOADER_DIR) -f STM32Make.make
 
-app:
-	make -C $(APP_DIR) -f STM32Make.make
+app: app_bank0 app_bank1
+
+app_bank0:
+	$(MAKE) -C $(APP_DIR) -f STM32Make.make TARGET=app_bank0 FLASH_ORIGIN=0x08010000
+
+app_bank1:
+	$(MAKE) -C $(APP_DIR) -f STM32Make.make TARGET=app_bank1 FLASH_ORIGIN=0x08040000
 
 flash_bootloader:
-	make -C $(BOOTLOADER_DIR) -f STM32Make.make flash
+	$(MAKE) -C $(BOOTLOADER_DIR) -f STM32Make.make flash
+
+flash_app0:
+	$(MAKE) -C $(APP_DIR) -f STM32Make.make TARGET=app_bank0 FLASH_ORIGIN=0x08010000 flash
 
 tests: bootloader_tests shared_tests
 
@@ -31,7 +39,7 @@ clean:
 
 compiledb: clean
 	bear -- make bootloader
-	bear --append -- make app
-	bear --append -- make tests
+	# bear --append -- make app
+	# bear --append -- make tests
 
 
