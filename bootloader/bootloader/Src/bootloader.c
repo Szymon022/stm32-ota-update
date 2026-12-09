@@ -12,44 +12,54 @@ extern UART_HandleTypeDef huart3;
 
 typedef void (*reset_handler_t)(void);
 
-static bool is_app_bootable(void);
-static void jump_to_main(void);
+static bool is_app_bootable(Properties *props);
+static void jump_to_main(Properties *props);
 
-void bootloader(void) {
-    if(is_app_bootable()) {
-        jump_to_main();
+void bootloader(void)
+{
+    Properties props;
+    if(!get_props(&props)) {
+        return;
+    }
+
+    if(is_app_bootable(&props)) {
+        jump_to_main(&props);
     }
 }
 
-static bool is_app_bootable(void)
+static bool is_app_bootable(Properties *props)
 {
-    Properties props;
-    BankInfo *bank = &props.banks[0];
+    if(!props) return false;
 
-    if(!get_props(&props) || bank->state != BANK_CONFIRMED) {
+    BankInfo *bank = &props->banks[props->active_bank];
+    if(bank->state != BANK_CONFIRMED) {
         return false;
     }
 
-    if(bank->length == 0 || bank->length > FLASH_APP0_LEN) {
+    uint32_t flash_addr = flash_bank_addr(props->active_bank);
+    if(bank->length == 0 || bank->length > flash_bank_length(props->active_bank)) {
         return false;
     }
 
-    const uint8_t *app_bytes = (const uint8_t *)FLASH_APP0_ADDR;
+    const uint8_t *app_bytes = (const uint8_t *)flash_addr;
     if(crc32_calc(app_bytes, bank->length) != bank->crc32) {
         return false;
     }
 
-    const uint32_t *vector_table = (const uint32_t *)FLASH_APP0_ADDR;
+    const uint32_t *vector_table = (const uint32_t *)flash_addr;
     uint32_t sp = vector_table[0];
     uint32_t reset = vector_table[1];
 
     if(sp < 0x20000000u || sp > 0x20020000u) return false;
-    if(reset < FLASH_APP0_ADDR || reset >= FLASH_APP0_ADDR + FLASH_APP0_LEN || !(reset & 1u)) return false;
+    if(reset < flash_addr || reset >= flash_addr + flash_bank_length(props->active_bank) || !(reset & 1u)) return false;
     return true;
 }
 
-static void jump_to_main(void) {
-    uint32_t *app_vector_table = (uint32_t*)FLASH_APP0_ADDR;
+static void jump_to_main(Properties *props)
+{
+    if(!props) return;
+
+    uint32_t *app_vector_table = (uint32_t*)flash_bank_addr(props->active_bank);
 
     uint32_t sp = app_vector_table[0];
     uint32_t reset_handler_address = app_vector_table[1];
@@ -73,7 +83,7 @@ static void jump_to_main(void) {
         NVIC->ICPR[i] = 0xFFFFFFFFu;
     }
 
-    SCB->VTOR = FLASH_APP0_ADDR;
+    SCB->VTOR = props->active_bank == APP_BANK_0 ? FLASH_APP0_ADDR : FLASH_APP1_ADDR;
     __set_MSP(sp);
     __DSB();
     __ISB();

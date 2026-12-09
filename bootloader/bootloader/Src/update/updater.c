@@ -151,6 +151,17 @@ static void on_get_fw_version_send(SocketStatus status, void *context)
 
 static void state_start_get_fw_version(Updater *u)
 {
+    Properties props;
+    if(!get_props(&props)) {
+        updater_printf(u, "[UPDATER]: Failed to read props at UPDATER_START_SEND_GET_FW_VERSION. Aborting update.\r\n");
+        updater_abort(u, UPDATER_ERROR_FLASH);
+        return;
+    }
+
+    u->download_bank = 1 - props.active_bank;
+    u->download_bank_addr = flash_bank_addr(u->download_bank);
+    u->download_bank_max_len = flash_bank_length(u->download_bank);
+
     u->request_length = get_version_request(u->request_buffer, sizeof(u->request_buffer), u->download_bank);
     if(u->request_length == 0) {
         updater_abort(u, UPDATER_ERROR_LOGIC);
@@ -173,18 +184,7 @@ static void state_verify_fw_version(Updater *u)
         return;
     }
 
-    Properties props;
-    if(!get_props(&props)) {
-        updater_printf(u, "[UPDATER]: Failed to read props. Aborting update.\r\n");
-        updater_abort(u, UPDATER_ERROR_FLASH);
-        return;
-    }
-
     FwVersionInfo *info = &u->fw_version_info;
-
-    u->download_bank = 1 - props.active_bank;
-    u->download_bank_addr = flash_bank_addr(u->download_bank);
-    u->download_bank_max_len = flash_bank_length(u->download_bank);
 
     if(info->total_size > u->download_bank_max_len) {
         updater_printf(u, "[UPDATER]: Firmware image too large (APP_BANK_%d=%d bytes, Received=%d bytes). Aborting update.\r\n",
@@ -193,6 +193,13 @@ static void state_verify_fw_version(Updater *u)
         return;
     }
     
+    Properties props;
+    if(!get_props(&props)) {
+        updater_printf(u, "[UPDATER]: Failed to read props at UPDATER_VERIFY_FW_VERSION. Aborting update.\r\n");
+        updater_abort(u, UPDATER_ERROR_FLASH);
+        return;
+    }
+
     BankInfo *current_bank = &props.banks[props.active_bank];
     uint32_t current_version = current_bank->version;
 
@@ -312,6 +319,7 @@ static void state_verify_download_bank(Updater *u)
 
     uint8_t *download_bytes = (uint8_t *)u->download_bank_addr;
     uint32_t download_crc = crc32_calc(download_bytes, u->fw_version_info.total_size);
+    updater_printf(u, "[UPDATER]: Veryfying APP_BANK_%d crc32 at addr=%08lX, length=%d\r\n", u->download_bank, u->download_bank_addr, u->fw_version_info.total_size);
     if(download_crc == expected_crc) {
         u->verify_retries = 0;
         u->state = UPDATER_SWAP_DOWNLOAD_AND_APP_BANKS;
