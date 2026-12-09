@@ -1,3 +1,5 @@
+#include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
 #include "fff.h"
@@ -19,7 +21,6 @@ typedef void (*SendCallback)(SocketStatus status, void *context);
 FAKE_VALUE_FUNC(uint32_t, HAL_GetTick);
 FAKE_VALUE_FUNC(HAL_StatusTypeDef, HAL_FLASH_Unlock);
 FAKE_VALUE_FUNC(HAL_StatusTypeDef, HAL_FLASH_Lock);
-FAKE_VALUE_FUNC(HAL_StatusTypeDef, HAL_FLASHEx_Erase, FLASH_EraseInitTypeDef *, uint32_t *);
 
 FAKE_VALUE_FUNC(uint16_t, uart_write, Uart *, const uint8_t *, const uint16_t);
 
@@ -36,8 +37,12 @@ FAKE_VALUE_FUNC(bool, parse_fw_chunk, uint8_t *, uint16_t, uint16_t, uint8_t *, 
 
 FAKE_VALUE_FUNC(uint32_t, crc32_calc, const uint8_t *, uint32_t);
 FAKE_VALUE_FUNC(bool, flash_write, uint32_t, const uint8_t *, uint32_t);
+FAKE_VALUE_FUNC(bool, flash_erase_app_bank, AppBank);
 FAKE_VALUE_FUNC(bool, get_props, Properties *);
 FAKE_VALUE_FUNC(bool, save_props, Properties *);
+
+#define TEST_ACTIVE_BANK APP_BANK_0
+#define TEST_DL_BANK     APP_BANK_1
 
 static Updater updater;
 static SocketClient client;
@@ -55,7 +60,6 @@ void tearDown(void)
     RESET_FAKE(HAL_GetTick);
     RESET_FAKE(HAL_FLASH_Unlock);
     RESET_FAKE(HAL_FLASH_Lock);
-    RESET_FAKE(HAL_FLASHEx_Erase);
 
     RESET_FAKE(uart_write);
 
@@ -72,6 +76,7 @@ void tearDown(void)
 
     RESET_FAKE(crc32_calc);
     RESET_FAKE(flash_write);
+    RESET_FAKE(flash_erase_app_bank);
     RESET_FAKE(get_props);
     RESET_FAKE(save_props);
 }
@@ -225,7 +230,7 @@ void GIVEN_update_in_progress_WHEN_updater_start_update_called_THEN_ignored(void
     UpdaterState busy[] = {
         UPDATER_START_CONNECTING, UPDATER_CONNECTING,
         UPDATER_START_SEND_GET_FW_VERSION, UPDATER_WAIT_FOR_FW_CHUNK,
-        UPDATER_SAVE_CHUNK, UPDATER_CPY_STAGING_TO_APP,
+        UPDATER_SAVE_CHUNK, UPDATER_SWAP_DOWNLOAD_AND_APP_BANKS,
         UPDATER_START_DISCONNECTING, UPDATER_DISCONNECTING
     };
 
@@ -417,8 +422,7 @@ void GIVEN_disconnecting_states_AND_error_set_WHEN_disconnected_THEN_transitions
 void GIVEN_download_complete_states_WHEN_disconnected_THEN_state_unchanged_AND_no_abort(void)
 {
     UpdaterState states[] = {
-        UPDATER_VERIFY_STAGING, UPDATER_CPY_STAGING_TO_APP,
-        UPDATER_VERIFY_APP, UPDATER_UPDATE_METADATA
+        UPDATER_VERIFY_DOWNLOAD_BANK, UPDATER_SWAP_DOWNLOAD_AND_APP_BANKS
     };
 
     for(uint8_t i = 0; i < sizeof(states) / sizeof(states[0]); i++) {
@@ -467,7 +471,7 @@ void GIVEN_download_in_progress_states_WHEN_disconnected_THEN_aborts_to_ERROR_wi
         UPDATER_START_CONNECTING, UPDATER_CONNECTING,
         UPDATER_START_SEND_GET_FW_VERSION, UPDATER_SENDING_GET_FW_VERSION,
         UPDATER_WAIT_FOR_FW_VERSION_RESPONSE, UPDATER_VERIFY_FW_VERSION,
-        UPDATER_ERASE_STAGING, UPDATER_START_SEND_GET_FW_CHUNK,
+        UPDATER_ERASE_DOWNLOAD_BANK, UPDATER_START_SEND_GET_FW_CHUNK,
         UPDATER_SENDING_GET_FW_CHUNK, UPDATER_WAIT_FOR_FW_CHUNK
     };
 
@@ -929,6 +933,8 @@ void GIVEN_waiting_for_response_WHEN_tick_counter_wraps_around_THEN_timeout_comp
     TEST_ASSERT_EQUAL(UPDATER_ERROR_RESPONSE_TIMEOUT, updater.error);
 }
 
+/* ---------- props mocks ---------- */
+
 static Properties mock_props;
 static bool mock_props_result;
 
@@ -939,25 +945,63 @@ static bool get_props_mock(Properties *out)
     return true;
 }
 
-static void set_props(bool ok, uint8_t app_valid, uint32_t fw_version)
+static BankInfo make_bank(BankState state, uint32_t version, uint32_t length, uint32_t crc32)
+{
+    BankInfo b;
+    memset(&b, 0, sizeof(b));
+    b.state = state;
+    b.version = version;
+    b.length = length;
+    b.crc32 = crc32;
+    return b;
+}
+
+#define EMPTY_BANK() make_bank(BANK_INVALID, 0, 0, 0)
+
+static void set_props(bool ok, uint8_t active_bank, BankInfo bank0, BankInfo bank1)
 {
     memset(&mock_props, 0, sizeof(mock_props));
-    mock_props.app_valid = app_valid;
-    mock_props.app0_fw_version = fw_version;
+    mock_props.magic = PROPS_MAGIC;
+    mock_props.active_bank = active_bank;
+    mock_props.banks[0] = bank0;
+    mock_props.banks[1] = bank1;
     mock_props_result = ok;
     get_props_fake.custom_fake = get_props_mock;
 }
 
-static FLASH_EraseInitTypeDef captured_erase;
-static uint32_t *captured_sector_error_ptr;
-static HAL_StatusTypeDef erase_result;
-
-static HAL_StatusTypeDef erase_capture(FLASH_EraseInitTypeDef *erase, uint32_t *sector_error)
+// Device state used by most tests: running from TEST_ACTIVE_BANK (confirmed, v3), the other bank is empty.
+static void set_default_props(void)
 {
-    captured_erase = *erase;
-    captured_sector_error_ptr = sector_error;
-    return erase_result;
+    set_props(true, TEST_ACTIVE_BANK,
+              make_bank(BANK_CONFIRMED, 3, 1000, 0x11111111u),
+              EMPTY_BANK());
 }
+
+static Properties saved_props;
+static bool save_props_result;
+
+static bool save_props_capture(Properties *props)
+{
+    saved_props = *props;
+    return save_props_result;
+}
+
+static void set_save_props(bool ok)
+{
+    memset(&saved_props, 0xEE, sizeof(saved_props));
+    save_props_result = ok;
+    save_props_fake.custom_fake = save_props_capture;
+}
+
+static void assert_bank_equal(const BankInfo *expected, const BankInfo *actual)
+{
+    TEST_ASSERT_EQUAL(expected->state, actual->state);
+    TEST_ASSERT_EQUAL(expected->version, actual->version);
+    TEST_ASSERT_EQUAL(expected->length, actual->length);
+    TEST_ASSERT_EQUAL_HEX32(expected->crc32, actual->crc32);
+}
+
+/* ---------- VERIFY_FW_VERSION ---------- */
 
 static void init_verify_state(uint32_t total_size, uint32_t server_version)
 {
@@ -975,43 +1019,51 @@ void GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_is_0_THEN_aborts_with_IMAGE_0
 
     TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
     TEST_ASSERT_EQUAL(UPDATER_ERROR_IMAGE_0_SIZE, updater.error);
-    TEST_ASSERT_EQUAL(0, get_props_fake.call_count);
+    TEST_ASSERT_EQUAL(0, get_props_fake.call_count); // size is checked before props are read
     TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
     TEST_ASSERT_EQUAL(1, socket_tick_fake.call_count);
 }
 
-void GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_exceeds_app_area_THEN_aborts_with_IMAGE_TOO_LARGE(void)
+void GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_exceeds_download_bank_THEN_aborts_with_IMAGE_TOO_LARGE(void)
 {
-    init_verify_state(FLASH_APP0_LEN + 1, 5);
-    socket_is_connected_fake.return_val = false;
+    for(uint8_t active = 0; active < 2; active++) {
+        AppBank download = (AppBank)(1 - active);
 
-    updater_tick(&updater);
+        RESET_FAKE(HAL_FLASH_Lock);
+        RESET_FAKE(get_props);
+        init_verify_state(flash_bank_length(download) + 1, 5);
+        set_props(true, active, make_bank(BANK_CONFIRMED, 1, 100, 0), make_bank(BANK_CONFIRMED, 1, 100, 0));
+        socket_is_connected_fake.return_val = false;
 
-    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
-    TEST_ASSERT_EQUAL(UPDATER_ERROR_IMAGE_TOO_LARGE, updater.error);
-    TEST_ASSERT_EQUAL(0, get_props_fake.call_count);
-    TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
+        updater_tick(&updater);
+
+        TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
+        TEST_ASSERT_EQUAL(UPDATER_ERROR_IMAGE_TOO_LARGE, updater.error);
+        TEST_ASSERT_EQUAL(1, get_props_fake.call_count); // bank size depends on the props (active bank)
+        TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
+        TEST_ASSERT_EQUAL(0, flash_erase_app_bank_fake.call_count);
+    }
 }
 
-void GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_is_exactly_app_area_THEN_accepted(void)
+void GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_is_exactly_bank_size_THEN_accepted(void)
 {
-    init_verify_state(FLASH_APP0_LEN, 5);
-    set_props(true, 0, 0);
+    init_verify_state(flash_bank_length(TEST_DL_BANK), 5);
+    set_props(true, TEST_ACTIVE_BANK, EMPTY_BANK(), EMPTY_BANK());
 
     updater_tick(&updater);
 
-    TEST_ASSERT_EQUAL(UPDATER_ERASE_STAGING, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERASE_DOWNLOAD_BANK, updater.state);
     TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
 }
 
 void GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_is_1_THEN_accepted(void)
 {
     init_verify_state(1, 5);
-    set_props(true, 0, 0);
+    set_props(true, TEST_ACTIVE_BANK, EMPTY_BANK(), EMPTY_BANK());
 
     updater_tick(&updater);
 
-    TEST_ASSERT_EQUAL(UPDATER_ERASE_STAGING, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERASE_DOWNLOAD_BANK, updater.state);
 }
 
 void GIVEN_VERIFY_FW_VERSION_state_WHEN_size_invalid_AND_socket_connected_THEN_goes_to_START_DISCONNECTING(void)
@@ -1028,7 +1080,7 @@ void GIVEN_VERIFY_FW_VERSION_state_WHEN_size_invalid_AND_socket_connected_THEN_g
 void GIVEN_VERIFY_FW_VERSION_state_WHEN_get_props_fails_THEN_aborts_with_FLASH(void)
 {
     init_verify_state(2048, 5);
-    set_props(false, 0, 0);
+    set_props(false, 0, EMPTY_BANK(), EMPTY_BANK());
     socket_is_connected_fake.return_val = false;
 
     updater_tick(&updater);
@@ -1039,27 +1091,56 @@ void GIVEN_VERIFY_FW_VERSION_state_WHEN_get_props_fails_THEN_aborts_with_FLASH(v
     TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
 }
 
-void GIVEN_VERIFY_FW_VERSION_state_WHEN_update_needed_THEN_transitions_to_ERASE_STAGING(void)
+void GIVEN_VERIFY_FW_VERSION_state_WHEN_update_needed_THEN_download_bank_is_the_inactive_one(void)
 {
-    struct { uint8_t app_valid; uint32_t local; uint32_t server; } cases[] = {
-        { 1, 1, 2 }, // newer on the server
-        { 1, 0, 1 },
-        { 0, 5, 2 }, // app not valid: update even though local version is newer
-        { 0, 2, 2 }, // ... or equal
-        { 0, 0, 0 }, // blank device
+    for(uint8_t active = 0; active < 2; active++) {
+        AppBank download = (AppBank)(1 - active);
+
+        RESET_FAKE(get_props);
+        init_verify_state(2048, 5);
+        set_props(true, active, make_bank(BANK_CONFIRMED, 1, 100, 0), make_bank(BANK_CONFIRMED, 1, 100, 0));
+
+        updater_tick(&updater);
+
+        TEST_ASSERT_EQUAL(UPDATER_ERASE_DOWNLOAD_BANK, updater.state);
+        TEST_ASSERT_EQUAL(download, updater.download_bank);
+        TEST_ASSERT_EQUAL_HEX32(flash_bank_addr(download), updater.download_bank_addr);
+        TEST_ASSERT_EQUAL(flash_bank_length(download), updater.download_bank_max_len);
+    }
+}
+
+void GIVEN_VERIFY_FW_VERSION_state_WHEN_update_needed_THEN_transitions_to_ERASE_DOWNLOAD_BANK(void)
+{
+    struct { BankState state; uint32_t local; uint32_t server; } cases[] = {
+        { BANK_CONFIRMED, 1, 2 }, // newer on the server
+        { BANK_CONFIRMED, 0, 1 },
+        { BANK_INVALID,   5, 2 }, // active bank not confirmed: update even though local version is newer
+        { BANK_INVALID,   2, 2 }, // ... or equal
+        { BANK_INVALID,   0, 0 }, // blank device
     };
 
     for(uint8_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         RESET_FAKE(HAL_FLASH_Lock);
         init_verify_state(2048, cases[i].server);
-        set_props(true, cases[i].app_valid, cases[i].local);
+        set_props(true, TEST_ACTIVE_BANK, make_bank(cases[i].state, cases[i].local, 1000, 0), EMPTY_BANK());
 
         updater_tick(&updater);
 
-        TEST_ASSERT_EQUAL(UPDATER_ERASE_STAGING, updater.state);
+        TEST_ASSERT_EQUAL(UPDATER_ERASE_DOWNLOAD_BANK, updater.state);
         TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
         TEST_ASSERT_EQUAL(0, HAL_FLASH_Lock_fake.call_count);
     }
+}
+
+void GIVEN_VERIFY_FW_VERSION_state_WHEN_only_the_inactive_bank_is_confirmed_THEN_its_version_is_ignored(void)
+{
+    // the decision is made on the active bank only
+    init_verify_state(2048, 2);
+    set_props(true, 0, make_bank(BANK_INVALID, 1, 1000, 0), make_bank(BANK_CONFIRMED, 9, 1000, 0));
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_ERASE_DOWNLOAD_BANK, updater.state);
 }
 
 void GIVEN_VERIFY_FW_VERSION_state_WHEN_update_not_needed_THEN_transitions_to_START_DISCONNECTING_without_error(void)
@@ -1072,7 +1153,7 @@ void GIVEN_VERIFY_FW_VERSION_state_WHEN_update_not_needed_THEN_transitions_to_ST
     for(uint8_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         RESET_FAKE(HAL_FLASH_Lock);
         init_verify_state(2048, cases[i].server);
-        set_props(true, 1, cases[i].local);
+        set_props(true, TEST_ACTIVE_BANK, make_bank(BANK_CONFIRMED, cases[i].local, 1000, 0), EMPTY_BANK());
 
         updater_tick(&updater);
 
@@ -1085,18 +1166,67 @@ void GIVEN_VERIFY_FW_VERSION_state_WHEN_update_not_needed_THEN_transitions_to_ST
 void GIVEN_VERIFY_FW_VERSION_state_WHEN_update_not_needed_THEN_flash_not_touched(void)
 {
     init_verify_state(2048, 2);
-    set_props(true, 1, 2);
+    set_props(true, TEST_ACTIVE_BANK, make_bank(BANK_CONFIRMED, 2, 1000, 0), EMPTY_BANK());
 
     updater_tick(&updater);
 
     TEST_ASSERT_EQUAL(0, HAL_FLASH_Unlock_fake.call_count);
-    TEST_ASSERT_EQUAL(0, HAL_FLASHEx_Erase_fake.call_count);
+    TEST_ASSERT_EQUAL(0, flash_erase_app_bank_fake.call_count);
     TEST_ASSERT_EQUAL(0, save_props_fake.call_count);
 }
 
-void GIVEN_ERASE_STAGING_state_WHEN_flash_unlock_fails_THEN_aborts_with_FLASH_AND_nothing_erased(void)
+/* ---------- ERASE_DOWNLOAD_BANK ---------- */
+
+static void init_erase_state(void)
 {
-    init_updater(UPDATER_ERASE_STAGING);
+    init_updater(UPDATER_ERASE_DOWNLOAD_BANK);
+    updater.download_bank = TEST_DL_BANK;
+    updater.download_bank_addr = flash_bank_addr(TEST_DL_BANK);
+    updater.download_bank_max_len = flash_bank_length(TEST_DL_BANK);
+
+    set_props(true, TEST_ACTIVE_BANK,
+              make_bank(BANK_CONFIRMED, 3, 1000, 0x11111111u),
+              make_bank(BANK_CONFIRMED, 2, 900, 0x22222222u)); // old image in the download bank
+    set_save_props(true);
+    HAL_FLASH_Unlock_fake.return_val = HAL_OK;
+    flash_erase_app_bank_fake.return_val = true;
+}
+
+void GIVEN_ERASE_DOWNLOAD_BANK_state_WHEN_get_props_fails_THEN_aborts_with_FLASH_AND_nothing_erased(void)
+{
+    init_erase_state();
+    set_props(false, 0, EMPTY_BANK(), EMPTY_BANK());
+    socket_is_connected_fake.return_val = false;
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_FLASH, updater.error);
+    TEST_ASSERT_EQUAL(0, save_props_fake.call_count);
+    TEST_ASSERT_EQUAL(0, HAL_FLASH_Unlock_fake.call_count);
+    TEST_ASSERT_EQUAL(0, flash_erase_app_bank_fake.call_count);
+    TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
+}
+
+void GIVEN_ERASE_DOWNLOAD_BANK_state_WHEN_save_props_fails_THEN_aborts_with_FLASH_AND_nothing_erased(void)
+{
+    init_erase_state();
+    set_save_props(false);
+    socket_is_connected_fake.return_val = false;
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_FLASH, updater.error);
+    TEST_ASSERT_EQUAL(1, save_props_fake.call_count);
+    TEST_ASSERT_EQUAL(0, HAL_FLASH_Unlock_fake.call_count);
+    TEST_ASSERT_EQUAL(0, flash_erase_app_bank_fake.call_count);
+    TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
+}
+
+void GIVEN_ERASE_DOWNLOAD_BANK_state_WHEN_flash_unlock_fails_THEN_aborts_with_FLASH_AND_nothing_erased(void)
+{
+    init_erase_state();
     HAL_FLASH_Unlock_fake.return_val = HAL_ERROR;
     socket_is_connected_fake.return_val = false;
 
@@ -1104,29 +1234,27 @@ void GIVEN_ERASE_STAGING_state_WHEN_flash_unlock_fails_THEN_aborts_with_FLASH_AN
 
     TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
     TEST_ASSERT_EQUAL(UPDATER_ERROR_FLASH, updater.error);
-    TEST_ASSERT_EQUAL(0, HAL_FLASHEx_Erase_fake.call_count);
+    TEST_ASSERT_EQUAL(0, flash_erase_app_bank_fake.call_count);
     TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
 }
 
-void GIVEN_ERASE_STAGING_state_WHEN_erase_fails_THEN_aborts_with_FLASH_AND_flash_locked(void)
+void GIVEN_ERASE_DOWNLOAD_BANK_state_WHEN_erase_fails_THEN_aborts_with_FLASH_AND_flash_locked(void)
 {
-    init_updater(UPDATER_ERASE_STAGING);
-    HAL_FLASH_Unlock_fake.return_val = HAL_OK;
-    erase_result = HAL_ERROR;
-    HAL_FLASHEx_Erase_fake.custom_fake = erase_capture;
+    init_erase_state();
+    flash_erase_app_bank_fake.return_val = false;
     socket_is_connected_fake.return_val = false;
 
     updater_tick(&updater);
 
     TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
     TEST_ASSERT_EQUAL(UPDATER_ERROR_FLASH, updater.error);
-    TEST_ASSERT_EQUAL(1, HAL_FLASHEx_Erase_fake.call_count);
+    TEST_ASSERT_EQUAL(1, flash_erase_app_bank_fake.call_count);
     TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count); // locked once, by the abort
 }
 
-void GIVEN_ERASE_STAGING_state_WHEN_flash_fails_AND_socket_connected_THEN_goes_to_START_DISCONNECTING(void)
+void GIVEN_ERASE_DOWNLOAD_BANK_state_WHEN_flash_fails_AND_socket_connected_THEN_goes_to_START_DISCONNECTING(void)
 {
-    init_updater(UPDATER_ERASE_STAGING);
+    init_erase_state();
     HAL_FLASH_Unlock_fake.return_val = HAL_ERROR;
     socket_is_connected_fake.return_val = true;
 
@@ -1136,14 +1264,9 @@ void GIVEN_ERASE_STAGING_state_WHEN_flash_fails_AND_socket_connected_THEN_goes_t
     TEST_ASSERT_EQUAL(UPDATER_ERROR_FLASH, updater.error);
 }
 
-void GIVEN_ERASE_STAGING_state_WHEN_erase_succeeds_THEN_erases_staging_sectors_AND_locks_flash_AND_transitions_to_START_SEND_GET_FW_CHUNK(void)
+void GIVEN_ERASE_DOWNLOAD_BANK_state_WHEN_erase_succeeds_THEN_erases_download_bank_AND_locks_flash_AND_transitions_to_START_SEND_GET_FW_CHUNK(void)
 {
-    init_updater(UPDATER_ERASE_STAGING);
-    HAL_FLASH_Unlock_fake.return_val = HAL_OK;
-    erase_result = HAL_OK;
-    memset(&captured_erase, 0, sizeof(captured_erase));
-    captured_sector_error_ptr = NULL;
-    HAL_FLASHEx_Erase_fake.custom_fake = erase_capture;
+    init_erase_state();
 
     updater_tick(&updater);
 
@@ -1151,45 +1274,94 @@ void GIVEN_ERASE_STAGING_state_WHEN_erase_succeeds_THEN_erases_staging_sectors_A
     TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
 
     TEST_ASSERT_EQUAL(1, HAL_FLASH_Unlock_fake.call_count);
-    TEST_ASSERT_EQUAL(1, HAL_FLASHEx_Erase_fake.call_count);
     TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
 
-    // sectors 6 and 7 are the staging area; sectors 4 and 5 are the app and must not be touched
-    TEST_ASSERT_EQUAL(FLASH_TYPEERASE_SECTORS, captured_erase.TypeErase);
-    TEST_ASSERT_EQUAL(FLASH_SECTOR_6, captured_erase.Sector);
-    TEST_ASSERT_EQUAL(2, captured_erase.NbSectors);
-    TEST_ASSERT_EQUAL(FLASH_VOLTAGE_RANGE_3, captured_erase.VoltageRange);
-    TEST_ASSERT_NOT_NULL(captured_sector_error_ptr);
+    // only the download bank is erased, never the active one
+    TEST_ASSERT_EQUAL(1, flash_erase_app_bank_fake.call_count);
+    TEST_ASSERT_EQUAL(TEST_DL_BANK, flash_erase_app_bank_fake.arg0_val);
+}
+
+void GIVEN_ERASE_DOWNLOAD_BANK_state_WHEN_download_bank_is_bank_0_THEN_bank_0_is_erased(void)
+{
+    init_erase_state();
+    updater.download_bank = APP_BANK_0;
+    set_props(true, 1, make_bank(BANK_CONFIRMED, 2, 900, 0), make_bank(BANK_CONFIRMED, 3, 1000, 0));
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(1, flash_erase_app_bank_fake.call_count);
+    TEST_ASSERT_EQUAL(APP_BANK_0, flash_erase_app_bank_fake.arg0_val);
+    TEST_ASSERT_EQUAL(BANK_INVALID, saved_props.banks[APP_BANK_0].state);
+    TEST_ASSERT_EQUAL(BANK_CONFIRMED, saved_props.banks[APP_BANK_1].state);
+}
+
+void GIVEN_ERASE_DOWNLOAD_BANK_state_WHEN_ticked_THEN_download_bank_is_marked_INVALID_in_props_AND_rest_untouched(void)
+{
+    init_erase_state();
+    BankInfo active_before = mock_props.banks[TEST_ACTIVE_BANK];
+    BankInfo download_before = mock_props.banks[TEST_DL_BANK];
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(1, save_props_fake.call_count);
+    TEST_ASSERT_EQUAL(TEST_ACTIVE_BANK, saved_props.active_bank);
+
+    // download bank: only the state is changed
+    TEST_ASSERT_EQUAL(BANK_INVALID, saved_props.banks[TEST_DL_BANK].state);
+    TEST_ASSERT_EQUAL(download_before.version, saved_props.banks[TEST_DL_BANK].version);
+    TEST_ASSERT_EQUAL(download_before.length, saved_props.banks[TEST_DL_BANK].length);
+    TEST_ASSERT_EQUAL_HEX32(download_before.crc32, saved_props.banks[TEST_DL_BANK].crc32);
+
+    // the bank we are running from is not touched
+    assert_bank_equal(&active_before, &saved_props.banks[TEST_ACTIVE_BANK]);
+}
+
+void GIVEN_ERASE_DOWNLOAD_BANK_state_WHEN_ticked_THEN_bank_is_invalidated_before_it_is_erased(void)
+{
+    init_erase_state();
+    updater.logger = NULL; // keep uart_write out of the call history
+    FFF_RESET_HISTORY();
+
+    updater_tick(&updater);
+
+    // a power loss after save_props() leaves the bank INVALID instead of a half-erased "confirmed" one
+    TEST_ASSERT_EQUAL(6, fff.call_history_idx);
+    TEST_ASSERT_EQUAL_PTR((void *)get_props,             fff.call_history[0]);
+    TEST_ASSERT_EQUAL_PTR((void *)save_props,            fff.call_history[1]);
+    TEST_ASSERT_EQUAL_PTR((void *)HAL_FLASH_Unlock,      fff.call_history[2]);
+    TEST_ASSERT_EQUAL_PTR((void *)flash_erase_app_bank,  fff.call_history[3]);
+    TEST_ASSERT_EQUAL_PTR((void *)HAL_FLASH_Lock,        fff.call_history[4]);
+    TEST_ASSERT_EQUAL_PTR((void *)socket_tick,           fff.call_history[5]);
 }
 
 void GIVEN_VERIFY_FW_VERSION_state_WHEN_update_needed_THEN_two_ticks_reach_START_SEND_GET_FW_CHUNK(void)
 {
     init_verify_state(2048, 5);
-    set_props(true, 1, 3);
+    set_default_props();
+    set_save_props(true);
     HAL_FLASH_Unlock_fake.return_val = HAL_OK;
-    erase_result = HAL_OK;
-    HAL_FLASHEx_Erase_fake.custom_fake = erase_capture;
+    flash_erase_app_bank_fake.return_val = true;
 
     updater_tick(&updater);
-    TEST_ASSERT_EQUAL(UPDATER_ERASE_STAGING, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERASE_DOWNLOAD_BANK, updater.state);
 
     updater_tick(&updater);
     TEST_ASSERT_EQUAL(UPDATER_START_SEND_GET_FW_CHUNK, updater.state);
     TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
+    TEST_ASSERT_EQUAL(TEST_DL_BANK, flash_erase_app_bank_fake.arg0_val);
 }
 
-void GIVEN_ERASE_STAGING_state_WHEN_ticked_THEN_socket_ticked_once(void)
+void GIVEN_ERASE_DOWNLOAD_BANK_state_WHEN_ticked_THEN_socket_ticked_once(void)
 {
-    init_updater(UPDATER_ERASE_STAGING);
-    HAL_FLASH_Unlock_fake.return_val = HAL_OK;
-    erase_result = HAL_OK;
-    HAL_FLASHEx_Erase_fake.custom_fake = erase_capture;
+    init_erase_state();
 
     updater_tick(&updater);
 
     TEST_ASSERT_EQUAL(1, socket_tick_fake.call_count);
     TEST_ASSERT_EQUAL_PTR(&client, socket_tick_fake.arg0_val);
 }
+
+/* ---------- GET_FW_CHUNK ---------- */
 
 static bool mock_chunk_result;
 static uint16_t mock_chunk_length;
@@ -1211,9 +1383,17 @@ static void set_chunk_response(bool ok, uint16_t chunk_len)
     parse_fw_chunk_fake.custom_fake = parse_chunk_mock;
 }
 
+static void set_download_bank(void)
+{
+    updater.download_bank = TEST_DL_BANK;
+    updater.download_bank_addr = flash_bank_addr(TEST_DL_BANK);
+    updater.download_bank_max_len = flash_bank_length(TEST_DL_BANK);
+}
+
 static void init_chunk_request_state(uint32_t total_size, uint32_t bytes_received)
 {
     init_updater(UPDATER_START_SEND_GET_FW_CHUNK);
+    set_download_bank();
     updater.fw_version_info.total_size = total_size;
     updater.fw_bytes_received = bytes_received;
     get_fw_chunk_request_fake.return_val = 12;
@@ -1234,6 +1414,7 @@ static SendCallback start_chunk_send(void)
 static void init_chunk_wait_state(uint32_t total_size, uint32_t bytes_received)
 {
     init_updater(UPDATER_WAIT_FOR_FW_CHUNK);
+    set_download_bank();
     updater.fw_version_info.total_size = total_size;
     updater.fw_bytes_received = bytes_received;
 }
@@ -1241,6 +1422,7 @@ static void init_chunk_wait_state(uint32_t total_size, uint32_t bytes_received)
 static void init_save_chunk_state(uint32_t total_size, uint32_t bytes_received, uint16_t chunk_len)
 {
     init_updater(UPDATER_SAVE_CHUNK);
+    set_download_bank();
     updater.fw_version_info.total_size = total_size;
     updater.fw_bytes_received = bytes_received;
     updater.fw_chunk_length = chunk_len;
@@ -1573,6 +1755,8 @@ void GIVEN_WAIT_FOR_FW_CHUNK_state_WHEN_OK_chunk_AND_retries_at_max_THEN_still_p
     TEST_ASSERT_EQUAL(0, updater.retries);
 }
 
+/* ---------- SAVE_CHUNK ---------- */
+
 void GIVEN_SAVE_CHUNK_state_WHEN_more_bytes_expected_THEN_chunk_written_AND_transitions_to_START_SEND_GET_FW_CHUNK(void)
 {
     init_save_chunk_state(4096, 0, 1024);
@@ -1585,31 +1769,42 @@ void GIVEN_SAVE_CHUNK_state_WHEN_more_bytes_expected_THEN_chunk_written_AND_tran
 
     TEST_ASSERT_EQUAL(1, HAL_FLASH_Unlock_fake.call_count);
     TEST_ASSERT_EQUAL(1, flash_write_fake.call_count);
-    TEST_ASSERT_EQUAL_HEX32(FLASH_STAGING_ADDR, flash_write_fake.arg0_val);
+    TEST_ASSERT_EQUAL_HEX32(flash_bank_addr(TEST_DL_BANK), flash_write_fake.arg0_val);
     TEST_ASSERT_EQUAL_PTR(updater.fw_chunk, flash_write_fake.arg1_val);
     TEST_ASSERT_EQUAL(1024, flash_write_fake.arg2_val);
     TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
     TEST_ASSERT_EQUAL(1, socket_tick_fake.call_count);
 }
 
-void GIVEN_SAVE_CHUNK_state_WHEN_chunk_is_not_the_first_THEN_written_at_staging_address_plus_offset(void)
+void GIVEN_SAVE_CHUNK_state_WHEN_chunk_is_not_the_first_THEN_written_at_download_bank_address_plus_offset(void)
 {
     init_save_chunk_state(4096, 2048, 1024);
 
     updater_tick(&updater);
 
-    TEST_ASSERT_EQUAL_HEX32(FLASH_STAGING_ADDR + 2048, flash_write_fake.arg0_val);
+    TEST_ASSERT_EQUAL_HEX32(flash_bank_addr(TEST_DL_BANK) + 2048, flash_write_fake.arg0_val);
     TEST_ASSERT_EQUAL(3072, updater.fw_bytes_received);
     TEST_ASSERT_EQUAL(UPDATER_START_SEND_GET_FW_CHUNK, updater.state);
 }
 
-void GIVEN_SAVE_CHUNK_state_WHEN_last_chunk_saved_THEN_transitions_to_VERIFY_STAGING(void)
+void GIVEN_SAVE_CHUNK_state_WHEN_download_bank_is_bank_0_THEN_written_to_bank_0(void)
+{
+    init_save_chunk_state(4096, 0, 1024);
+    updater.download_bank = APP_BANK_0;
+    updater.download_bank_addr = flash_bank_addr(APP_BANK_0);
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL_HEX32(flash_bank_addr(APP_BANK_0), flash_write_fake.arg0_val);
+}
+
+void GIVEN_SAVE_CHUNK_state_WHEN_last_chunk_saved_THEN_transitions_to_VERIFY_DOWNLOAD_BANK(void)
 {
     init_save_chunk_state(1500, 1024, 476);
 
     updater_tick(&updater);
 
-    TEST_ASSERT_EQUAL(UPDATER_VERIFY_STAGING, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_VERIFY_DOWNLOAD_BANK, updater.state);
     TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
     TEST_ASSERT_EQUAL(1500, updater.fw_bytes_received);
     TEST_ASSERT_EQUAL(476, flash_write_fake.arg2_val);
@@ -1653,7 +1848,7 @@ void GIVEN_SAVE_CHUNK_state_WHEN_flash_write_fails_THEN_aborts_with_FLASH_AND_pr
     }
 }
 
-void GIVEN_image_of_two_chunks_WHEN_updater_ticked_through_the_download_THEN_reaches_VERIFY_STAGING(void)
+void GIVEN_image_of_two_chunks_WHEN_updater_ticked_through_the_download_THEN_reaches_VERIFY_DOWNLOAD_BANK(void)
 {
     uint8_t payload[] = { 0x01 };
     init_chunk_request_state(1500, 0);
@@ -1682,7 +1877,7 @@ void GIVEN_image_of_two_chunks_WHEN_updater_ticked_through_the_download_THEN_rea
     notify_data(SOCKET_STATUS_OK, payload, sizeof(payload));
     updater_tick(&updater);
 
-    TEST_ASSERT_EQUAL(UPDATER_VERIFY_STAGING, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_VERIFY_DOWNLOAD_BANK, updater.state);
     TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
     TEST_ASSERT_EQUAL(1500, updater.fw_bytes_received);
 
@@ -1693,121 +1888,76 @@ void GIVEN_image_of_two_chunks_WHEN_updater_ticked_through_the_download_THEN_rea
     TEST_ASSERT_EQUAL(1024, get_fw_chunk_request_fake.arg0_history[1]);
     TEST_ASSERT_EQUAL(476,  get_fw_chunk_request_fake.arg1_history[1]);
 
-    // writes: contiguous in staging
+    // writes: contiguous in the download bank
     TEST_ASSERT_EQUAL(2, flash_write_fake.call_count);
-    TEST_ASSERT_EQUAL_HEX32(FLASH_STAGING_ADDR,        flash_write_fake.arg0_history[0]);
-    TEST_ASSERT_EQUAL(1024,                            flash_write_fake.arg2_history[0]);
-    TEST_ASSERT_EQUAL_HEX32(FLASH_STAGING_ADDR + 1024, flash_write_fake.arg0_history[1]);
-    TEST_ASSERT_EQUAL(476,                             flash_write_fake.arg2_history[1]);
+    TEST_ASSERT_EQUAL_HEX32(flash_bank_addr(TEST_DL_BANK),        flash_write_fake.arg0_history[0]);
+    TEST_ASSERT_EQUAL(1024,                                       flash_write_fake.arg2_history[0]);
+    TEST_ASSERT_EQUAL_HEX32(flash_bank_addr(TEST_DL_BANK) + 1024, flash_write_fake.arg0_history[1]);
+    TEST_ASSERT_EQUAL(476,                                        flash_write_fake.arg2_history[1]);
 }
+
+/* ---------- VERIFY_DOWNLOAD_BANK ---------- */
 
 #define GOOD_CRC 0xCAFEBABEu
 #define BAD_CRC  0x0BADF00Du
 
-static Properties saved_props;
-static bool save_props_result;
-
-static bool save_props_capture(Properties *props)
+static void init_verify_download_state(uint32_t total_size, uint32_t expected_crc)
 {
-    saved_props = *props;
-    return save_props_result;
-}
-
-static void set_save_props(bool ok)
-{
-    memset(&saved_props, 0xEE, sizeof(saved_props));
-    save_props_result = ok;
-    save_props_fake.custom_fake = save_props_capture;
-}
-
-static void init_verify_staging_state(uint32_t total_size, uint32_t expected_crc)
-{
-    init_updater(UPDATER_VERIFY_STAGING);
+    init_updater(UPDATER_VERIFY_DOWNLOAD_BANK);
+    set_download_bank();
     updater.fw_version_info.total_size = total_size;
     updater.fw_version_info.crc32 = expected_crc;
     updater.fw_bytes_received = total_size;
     updater.fw_chunk_length = 512; // must be cleared when the download is repeated
 }
 
-static void init_copy_state(uint32_t total_size)
+void GIVEN_VERIFY_DOWNLOAD_BANK_state_WHEN_crc_matches_THEN_transitions_to_SWAP_AND_verify_retries_reset(void)
 {
-    init_updater(UPDATER_CPY_STAGING_TO_APP);
-    updater.fw_version_info.total_size = total_size;
-    updater.fw_bytes_received = total_size;
-
-    set_props(true, 1, 3);
-    set_save_props(true);
-    HAL_FLASH_Unlock_fake.return_val = HAL_OK;
-    erase_result = HAL_OK;
-    memset(&captured_erase, 0, sizeof(captured_erase));
-    HAL_FLASHEx_Erase_fake.custom_fake = erase_capture;
-    flash_write_fake.return_val = true;
-}
-
-static void init_verify_app_state(uint32_t total_size, uint32_t expected_crc)
-{
-    init_updater(UPDATER_VERIFY_APP);
-    updater.fw_version_info.total_size = total_size;
-    updater.fw_version_info.crc32 = expected_crc;
-}
-
-static void init_metadata_state(uint32_t version, uint32_t total_size, uint32_t crc)
-{
-    init_updater(UPDATER_UPDATE_METADATA);
-    updater.fw_version_info.version = version;
-    updater.fw_version_info.total_size = total_size;
-    updater.fw_version_info.crc32 = crc;
-    set_props(true, 0, 1);
-    set_save_props(true);
-}
-
-void GIVEN_VERIFY_STAGING_state_WHEN_crc_matches_THEN_transitions_to_CPY_STAGING_TO_APP_AND_verify_retries_reset(void)
-{
-    init_verify_staging_state(2048, GOOD_CRC);
+    init_verify_download_state(2048, GOOD_CRC);
     updater.verify_retries = 2;
     crc32_calc_fake.return_val = GOOD_CRC;
 
     updater_tick(&updater);
 
-    TEST_ASSERT_EQUAL(UPDATER_CPY_STAGING_TO_APP, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_SWAP_DOWNLOAD_AND_APP_BANKS, updater.state);
     TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
     TEST_ASSERT_EQUAL(0, updater.verify_retries);
     TEST_ASSERT_EQUAL(2048, updater.fw_bytes_received);
 
-    // crc is computed over the staging area, for the announced size only
+    // crc is computed over the download bank, for the announced size only
     TEST_ASSERT_EQUAL(1, crc32_calc_fake.call_count);
-    TEST_ASSERT_EQUAL_PTR((void *)(uintptr_t)FLASH_STAGING_ADDR, crc32_calc_fake.arg0_val);
+    TEST_ASSERT_EQUAL_PTR((void *)(uintptr_t)flash_bank_addr(TEST_DL_BANK), crc32_calc_fake.arg0_val);
     TEST_ASSERT_EQUAL(2048, crc32_calc_fake.arg1_val);
 
     TEST_ASSERT_EQUAL(0, HAL_FLASH_Lock_fake.call_count);
     TEST_ASSERT_EQUAL(1, socket_tick_fake.call_count);
 }
 
-void GIVEN_VERIFY_STAGING_state_WHEN_crc_matches_AND_socket_not_connected_THEN_still_transitions_to_CPY_STAGING_TO_APP(void)
+void GIVEN_VERIFY_DOWNLOAD_BANK_state_WHEN_crc_matches_AND_socket_not_connected_THEN_still_transitions_to_SWAP(void)
 {
-    // the server may close the connection after the last chunk; the copy does not need it
-    init_verify_staging_state(2048, GOOD_CRC);
+    // the server may close the connection after the last chunk; the swap does not need it
+    init_verify_download_state(2048, GOOD_CRC);
     crc32_calc_fake.return_val = GOOD_CRC;
     socket_is_connected_fake.return_val = false;
 
     updater_tick(&updater);
 
-    TEST_ASSERT_EQUAL(UPDATER_CPY_STAGING_TO_APP, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_SWAP_DOWNLOAD_AND_APP_BANKS, updater.state);
     TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
 }
 
-void GIVEN_VERIFY_STAGING_state_WHEN_crc_mismatch_AND_retries_left_AND_connected_THEN_redownloads_from_scratch(void)
+void GIVEN_VERIFY_DOWNLOAD_BANK_state_WHEN_crc_mismatch_AND_retries_left_AND_connected_THEN_redownloads_from_scratch(void)
 {
     for(uint8_t retries = 0; retries < 3; retries++) { // UPDATER_MAX_VERIFY_RETRIES
         RESET_FAKE(HAL_FLASH_Lock);
-        init_verify_staging_state(2048, GOOD_CRC);
+        init_verify_download_state(2048, GOOD_CRC);
         updater.verify_retries = retries;
         crc32_calc_fake.return_val = BAD_CRC;
         socket_is_connected_fake.return_val = true;
 
         updater_tick(&updater);
 
-        TEST_ASSERT_EQUAL(UPDATER_ERASE_STAGING, updater.state);
+        TEST_ASSERT_EQUAL(UPDATER_ERASE_DOWNLOAD_BANK, updater.state);
         TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
         TEST_ASSERT_EQUAL(retries + 1, updater.verify_retries);
         TEST_ASSERT_EQUAL(0, updater.fw_bytes_received);
@@ -1816,7 +1966,7 @@ void GIVEN_VERIFY_STAGING_state_WHEN_crc_mismatch_AND_retries_left_AND_connected
     }
 }
 
-void GIVEN_VERIFY_STAGING_state_WHEN_crc_mismatch_AND_retries_exhausted_THEN_aborts_with_IMAGE_CORRUPTED(void)
+void GIVEN_VERIFY_DOWNLOAD_BANK_state_WHEN_crc_mismatch_AND_retries_exhausted_THEN_aborts_with_IMAGE_CORRUPTED(void)
 {
     struct { bool connected; UpdaterState expected_state; } cases[] = {
         { false, UPDATER_ERROR },
@@ -1825,7 +1975,7 @@ void GIVEN_VERIFY_STAGING_state_WHEN_crc_mismatch_AND_retries_exhausted_THEN_abo
 
     for(uint8_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         RESET_FAKE(HAL_FLASH_Lock);
-        init_verify_staging_state(2048, GOOD_CRC);
+        init_verify_download_state(2048, GOOD_CRC);
         updater.verify_retries = 3;
         crc32_calc_fake.return_val = BAD_CRC;
         socket_is_connected_fake.return_val = cases[i].connected;
@@ -1839,9 +1989,9 @@ void GIVEN_VERIFY_STAGING_state_WHEN_crc_mismatch_AND_retries_exhausted_THEN_abo
     }
 }
 
-void GIVEN_VERIFY_STAGING_state_WHEN_crc_mismatch_AND_socket_not_connected_THEN_aborts_without_retry(void)
+void GIVEN_VERIFY_DOWNLOAD_BANK_state_WHEN_crc_mismatch_AND_socket_not_connected_THEN_aborts_without_retry(void)
 {
-    init_verify_staging_state(2048, GOOD_CRC);
+    init_verify_download_state(2048, GOOD_CRC);
     updater.verify_retries = 0; // retries are left, but there is nobody to download from
     crc32_calc_fake.return_val = BAD_CRC;
     socket_is_connected_fake.return_val = false;
@@ -1853,88 +2003,90 @@ void GIVEN_VERIFY_STAGING_state_WHEN_crc_mismatch_AND_socket_not_connected_THEN_
     TEST_ASSERT_EQUAL(0, updater.verify_retries);
 }
 
-void GIVEN_VERIFY_STAGING_state_WHEN_ticked_THEN_app_area_not_touched(void)
+void GIVEN_VERIFY_DOWNLOAD_BANK_state_WHEN_ticked_THEN_flash_and_props_not_touched(void)
 {
-    init_verify_staging_state(2048, GOOD_CRC);
+    init_verify_download_state(2048, GOOD_CRC);
     crc32_calc_fake.return_val = GOOD_CRC;
 
     updater_tick(&updater);
 
     TEST_ASSERT_EQUAL(0, HAL_FLASH_Unlock_fake.call_count);
-    TEST_ASSERT_EQUAL(0, HAL_FLASHEx_Erase_fake.call_count);
+    TEST_ASSERT_EQUAL(0, flash_erase_app_bank_fake.call_count);
     TEST_ASSERT_EQUAL(0, flash_write_fake.call_count);
+    TEST_ASSERT_EQUAL(0, get_props_fake.call_count);
     TEST_ASSERT_EQUAL(0, save_props_fake.call_count);
 }
 
-void GIVEN_CPY_STAGING_TO_APP_state_WHEN_everything_succeeds_THEN_app_replaced_AND_transitions_to_VERIFY_APP(void)
+/* ---------- SWAP_DOWNLOAD_AND_APP_BANKS ---------- */
+
+static void init_swap_state(uint32_t version, uint32_t total_size, uint32_t crc)
 {
-    init_copy_state(3000);
+    init_updater(UPDATER_SWAP_DOWNLOAD_AND_APP_BANKS);
+    set_download_bank();
+    updater.fw_version_info.version = version;
+    updater.fw_version_info.total_size = total_size;
+    updater.fw_version_info.crc32 = crc;
+    updater.fw_bytes_received = total_size;
+
+    set_default_props(); // active: TEST_ACTIVE_BANK (confirmed v3), download bank empty
+    set_save_props(true);
+}
+
+void GIVEN_SWAP_state_WHEN_props_saved_THEN_new_firmware_recorded_AND_bank_activated_AND_transitions_to_START_DISCONNECTING(void)
+{
+    init_swap_state(9, 3000, GOOD_CRC);
 
     updater_tick(&updater);
 
-    TEST_ASSERT_EQUAL(UPDATER_VERIFY_APP, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_START_DISCONNECTING, updater.state);
     TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
 
-    // app is erased: sectors 4 and 5, never the staging sectors
-    TEST_ASSERT_EQUAL(1, HAL_FLASHEx_Erase_fake.call_count);
-    TEST_ASSERT_EQUAL(FLASH_TYPEERASE_SECTORS, captured_erase.TypeErase);
-    TEST_ASSERT_EQUAL(FLASH_SECTOR_4, captured_erase.Sector);
-    TEST_ASSERT_EQUAL(2, captured_erase.NbSectors);
-    TEST_ASSERT_EQUAL(FLASH_VOLTAGE_RANGE_3, captured_erase.VoltageRange);
+    TEST_ASSERT_EQUAL(1, save_props_fake.call_count);
+    TEST_ASSERT_EQUAL(BANK_CONFIRMED, saved_props.banks[TEST_DL_BANK].state);
+    TEST_ASSERT_EQUAL(9, saved_props.banks[TEST_DL_BANK].version);
+    TEST_ASSERT_EQUAL(3000, saved_props.banks[TEST_DL_BANK].length);
+    TEST_ASSERT_EQUAL_HEX32(GOOD_CRC, saved_props.banks[TEST_DL_BANK].crc32);
+    TEST_ASSERT_EQUAL(TEST_DL_BANK, saved_props.active_bank);
 
-    // staging content is written to the app address, for the received size
-    TEST_ASSERT_EQUAL(1, flash_write_fake.call_count);
-    TEST_ASSERT_EQUAL_HEX32(FLASH_APP0_ADDR, flash_write_fake.arg0_val);
-    TEST_ASSERT_EQUAL_PTR((void *)(uintptr_t)FLASH_STAGING_ADDR, flash_write_fake.arg1_val);
-    TEST_ASSERT_EQUAL(3000, flash_write_fake.arg2_val);
-
-    TEST_ASSERT_EQUAL(1, HAL_FLASH_Unlock_fake.call_count);
-    TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
+    TEST_ASSERT_EQUAL(0, HAL_FLASH_Lock_fake.call_count); // not an abort
     TEST_ASSERT_EQUAL(1, socket_tick_fake.call_count);
 }
 
-void GIVEN_CPY_STAGING_TO_APP_state_WHEN_app_is_valid_THEN_it_is_invalidated_before_anything_is_erased(void)
+void GIVEN_SWAP_state_WHEN_props_saved_THEN_previous_bank_info_is_kept_as_it_was(void)
 {
-    init_copy_state(3000);
-    updater.logger = NULL; // keep uart_write out of the call history
-    FFF_RESET_HISTORY();
+    init_swap_state(9, 3000, GOOD_CRC);
+    BankInfo previous = mock_props.banks[TEST_ACTIVE_BANK];
 
     updater_tick(&updater);
 
-    // a power loss anywhere after save_props() leaves app_valid == 0 instead of a half-written "valid" app
-    TEST_ASSERT_EQUAL(7, fff.call_history_idx);
-    TEST_ASSERT_EQUAL_PTR((void *)get_props,          fff.call_history[0]);
-    TEST_ASSERT_EQUAL_PTR((void *)save_props,         fff.call_history[1]);
-    TEST_ASSERT_EQUAL_PTR((void *)HAL_FLASH_Unlock,   fff.call_history[2]);
-    TEST_ASSERT_EQUAL_PTR((void *)HAL_FLASHEx_Erase,  fff.call_history[3]);
-    TEST_ASSERT_EQUAL_PTR((void *)flash_write,        fff.call_history[4]);
-    TEST_ASSERT_EQUAL_PTR((void *)HAL_FLASH_Lock,     fff.call_history[5]);
-    TEST_ASSERT_EQUAL_PTR((void *)socket_tick,        fff.call_history[6]);
-
-    TEST_ASSERT_EQUAL(1, save_props_fake.call_count);
-    TEST_ASSERT_EQUAL(0, saved_props.app_valid);
+    // the old image stays untouched, so it can still be used as a fallback
+    assert_bank_equal(&previous, &saved_props.banks[TEST_ACTIVE_BANK]);
 }
 
-void GIVEN_CPY_STAGING_TO_APP_state_WHEN_app_already_invalid_THEN_props_not_saved_again(void)
+void GIVEN_SWAP_state_WHEN_download_bank_is_bank_0_THEN_bank_0_confirmed_AND_activated(void)
 {
-    init_copy_state(3000);
-    set_props(true, 0, 0);
+    init_swap_state(9, 3000, GOOD_CRC);
+    updater.download_bank = APP_BANK_0;
+    set_props(true, 1, EMPTY_BANK(), make_bank(BANK_CONFIRMED, 3, 1000, 0x11111111u));
 
     updater_tick(&updater);
 
-    TEST_ASSERT_EQUAL(0, save_props_fake.call_count);
-    TEST_ASSERT_EQUAL(UPDATER_VERIFY_APP, updater.state);
-    TEST_ASSERT_EQUAL(1, HAL_FLASHEx_Erase_fake.call_count);
+    TEST_ASSERT_EQUAL(UPDATER_START_DISCONNECTING, updater.state);
+    TEST_ASSERT_EQUAL(BANK_CONFIRMED, saved_props.banks[0].state);
+    TEST_ASSERT_EQUAL(9, saved_props.banks[0].version);
+    TEST_ASSERT_EQUAL(0, saved_props.active_bank);
+    TEST_ASSERT_EQUAL(BANK_CONFIRMED, saved_props.banks[1].state);
+    TEST_ASSERT_EQUAL(3, saved_props.banks[1].version);
 }
 
-void GIVEN_CPY_STAGING_TO_APP_state_WHEN_received_size_differs_from_expected_THEN_aborts_with_LOGIC_AND_nothing_touched(void)
+void GIVEN_SWAP_state_WHEN_received_size_differs_from_expected_THEN_aborts_with_LOGIC_AND_props_untouched(void)
 {
     uint32_t received[] = { 2999, 3001, 0 };
 
     for(uint8_t i = 0; i < sizeof(received) / sizeof(received[0]); i++) {
         RESET_FAKE(HAL_FLASH_Lock);
         RESET_FAKE(get_props);
-        init_copy_state(3000);
+        init_swap_state(9, 3000, GOOD_CRC);
         updater.fw_bytes_received = received[i];
         socket_is_connected_fake.return_val = false;
 
@@ -1944,204 +2096,14 @@ void GIVEN_CPY_STAGING_TO_APP_state_WHEN_received_size_differs_from_expected_THE
         TEST_ASSERT_EQUAL(UPDATER_ERROR_LOGIC, updater.error);
         TEST_ASSERT_EQUAL(0, get_props_fake.call_count);
         TEST_ASSERT_EQUAL(0, save_props_fake.call_count);
-        TEST_ASSERT_EQUAL(0, HAL_FLASHEx_Erase_fake.call_count);
-        TEST_ASSERT_EQUAL(0, flash_write_fake.call_count);
         TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
     }
 }
 
-void GIVEN_CPY_STAGING_TO_APP_state_WHEN_get_props_fails_THEN_aborts_with_FLASH_AND_nothing_erased(void)
+void GIVEN_SWAP_state_WHEN_get_props_fails_THEN_aborts_with_FLASH_AND_nothing_saved(void)
 {
-    init_copy_state(3000);
-    set_props(false, 0, 0);
-    socket_is_connected_fake.return_val = false;
-
-    updater_tick(&updater);
-
-    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
-    TEST_ASSERT_EQUAL(UPDATER_ERROR_FLASH, updater.error);
-    TEST_ASSERT_EQUAL(0, save_props_fake.call_count);
-    TEST_ASSERT_EQUAL(0, HAL_FLASH_Unlock_fake.call_count);
-    TEST_ASSERT_EQUAL(0, HAL_FLASHEx_Erase_fake.call_count);
-    TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
-}
-
-void GIVEN_CPY_STAGING_TO_APP_state_WHEN_invalidating_app_fails_THEN_aborts_with_FLASH_AND_app_not_erased(void)
-{
-    init_copy_state(3000);
-    set_save_props(false);
-    socket_is_connected_fake.return_val = false;
-
-    updater_tick(&updater);
-
-    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
-    TEST_ASSERT_EQUAL(UPDATER_ERROR_FLASH, updater.error);
-    TEST_ASSERT_EQUAL(1, save_props_fake.call_count);
-    TEST_ASSERT_EQUAL(0, HAL_FLASH_Unlock_fake.call_count);
-    TEST_ASSERT_EQUAL(0, HAL_FLASHEx_Erase_fake.call_count);
-    TEST_ASSERT_EQUAL(0, flash_write_fake.call_count);
-    TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
-}
-
-void GIVEN_CPY_STAGING_TO_APP_state_WHEN_flash_unlock_fails_THEN_aborts_with_FLASH_AND_app_not_erased(void)
-{
-    init_copy_state(3000);
-    HAL_FLASH_Unlock_fake.return_val = HAL_ERROR;
-    socket_is_connected_fake.return_val = false;
-
-    updater_tick(&updater);
-
-    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
-    TEST_ASSERT_EQUAL(UPDATER_ERROR_FLASH, updater.error);
-    TEST_ASSERT_EQUAL(0, HAL_FLASHEx_Erase_fake.call_count);
-    TEST_ASSERT_EQUAL(0, flash_write_fake.call_count);
-    TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
-}
-
-void GIVEN_CPY_STAGING_TO_APP_state_WHEN_erase_fails_THEN_aborts_with_APP_SECTOR_CORRUPTED_AND_nothing_written(void)
-{
-    init_copy_state(3000);
-    erase_result = HAL_ERROR;
-    socket_is_connected_fake.return_val = false;
-
-    updater_tick(&updater);
-
-    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
-    TEST_ASSERT_EQUAL(UPDATER_ERROR_APP_SECTOR_CORRUPTED, updater.error);
-    TEST_ASSERT_EQUAL(1, HAL_FLASHEx_Erase_fake.call_count);
-    TEST_ASSERT_EQUAL(0, flash_write_fake.call_count);
-    TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
-}
-
-void GIVEN_CPY_STAGING_TO_APP_state_WHEN_flash_write_fails_THEN_aborts_with_APP_SECTOR_CORRUPTED(void)
-{
-    struct { bool connected; UpdaterState expected_state; } cases[] = {
-        { false, UPDATER_ERROR },
-        { true,  UPDATER_START_DISCONNECTING },
-    };
-
-    for(uint8_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        RESET_FAKE(HAL_FLASH_Lock);
-        init_copy_state(3000);
-        flash_write_fake.return_val = false;
-        socket_is_connected_fake.return_val = cases[i].connected;
-
-        updater_tick(&updater);
-
-        TEST_ASSERT_EQUAL(cases[i].expected_state, updater.state);
-        TEST_ASSERT_EQUAL(UPDATER_ERROR_APP_SECTOR_CORRUPTED, updater.error);
-        TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count); // locked once, by the abort
-    }
-}
-
-void GIVEN_VERIFY_APP_state_WHEN_crc_matches_THEN_transitions_to_UPDATE_METADATA_AND_copy_retries_reset(void)
-{
-    init_verify_app_state(3000, GOOD_CRC);
-    updater.copy_retries = 2;
-    crc32_calc_fake.return_val = GOOD_CRC;
-
-    updater_tick(&updater);
-
-    TEST_ASSERT_EQUAL(UPDATER_UPDATE_METADATA, updater.state);
-    TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
-    TEST_ASSERT_EQUAL(0, updater.copy_retries);
-
-    // crc is computed over the app area, for the announced size only
-    TEST_ASSERT_EQUAL(1, crc32_calc_fake.call_count);
-    TEST_ASSERT_EQUAL_PTR((void *)(uintptr_t)FLASH_APP0_ADDR, crc32_calc_fake.arg0_val);
-    TEST_ASSERT_EQUAL(3000, crc32_calc_fake.arg1_val);
-
-    TEST_ASSERT_EQUAL(0, HAL_FLASH_Lock_fake.call_count);
-    TEST_ASSERT_EQUAL(1, socket_tick_fake.call_count);
-}
-
-void GIVEN_VERIFY_APP_state_WHEN_crc_mismatch_AND_retries_left_THEN_copies_again(void)
-{
-    for(uint8_t retries = 0; retries < 3; retries++) { // UPDATER_MAX_COPY_RETRIES
-        RESET_FAKE(HAL_FLASH_Lock);
-        init_verify_app_state(3000, GOOD_CRC);
-        updater.copy_retries = retries;
-        crc32_calc_fake.return_val = BAD_CRC;
-
-        updater_tick(&updater);
-
-        TEST_ASSERT_EQUAL(UPDATER_CPY_STAGING_TO_APP, updater.state);
-        TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
-        TEST_ASSERT_EQUAL(retries + 1, updater.copy_retries);
-        TEST_ASSERT_EQUAL(0, HAL_FLASH_Lock_fake.call_count);
-    }
-}
-
-void GIVEN_VERIFY_APP_state_WHEN_crc_mismatch_AND_socket_not_connected_THEN_still_copies_again(void)
-{
-    // the copy is local, so a closed connection does not matter here (unlike VERIFY_STAGING)
-    init_verify_app_state(3000, GOOD_CRC);
-    crc32_calc_fake.return_val = BAD_CRC;
-    socket_is_connected_fake.return_val = false;
-
-    updater_tick(&updater);
-
-    TEST_ASSERT_EQUAL(UPDATER_CPY_STAGING_TO_APP, updater.state);
-    TEST_ASSERT_EQUAL(1, updater.copy_retries);
-}
-
-void GIVEN_VERIFY_APP_state_WHEN_crc_mismatch_AND_retries_exhausted_THEN_aborts_with_APP_SECTOR_CORRUPTED(void)
-{
-    struct { bool connected; UpdaterState expected_state; } cases[] = {
-        { false, UPDATER_ERROR },
-        { true,  UPDATER_START_DISCONNECTING },
-    };
-
-    for(uint8_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        RESET_FAKE(HAL_FLASH_Lock);
-        init_verify_app_state(3000, GOOD_CRC);
-        updater.copy_retries = 3;
-        crc32_calc_fake.return_val = BAD_CRC;
-        socket_is_connected_fake.return_val = cases[i].connected;
-
-        updater_tick(&updater);
-
-        TEST_ASSERT_EQUAL(cases[i].expected_state, updater.state);
-        TEST_ASSERT_EQUAL(UPDATER_ERROR_APP_SECTOR_CORRUPTED, updater.error);
-        TEST_ASSERT_EQUAL(3, updater.copy_retries);
-        TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
-    }
-}
-
-void GIVEN_VERIFY_APP_state_WHEN_ticked_THEN_metadata_not_touched(void)
-{
-    init_verify_app_state(3000, GOOD_CRC);
-    crc32_calc_fake.return_val = GOOD_CRC;
-
-    updater_tick(&updater);
-
-    TEST_ASSERT_EQUAL(0, get_props_fake.call_count);
-    TEST_ASSERT_EQUAL(0, save_props_fake.call_count);
-}
-
-void GIVEN_UPDATE_METADATA_state_WHEN_props_saved_THEN_new_firmware_recorded_AND_transitions_to_START_DISCONNECTING(void)
-{
-    init_metadata_state(9, 3000, GOOD_CRC);
-
-    updater_tick(&updater);
-
-    TEST_ASSERT_EQUAL(UPDATER_START_DISCONNECTING, updater.state);
-    TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
-
-    TEST_ASSERT_EQUAL(1, save_props_fake.call_count);
-    TEST_ASSERT_EQUAL(9, saved_props.app0_fw_version);
-    TEST_ASSERT_EQUAL(3000, saved_props.app0_fw_length);
-    TEST_ASSERT_EQUAL_HEX32(GOOD_CRC, saved_props.app0_fw_crc);
-    TEST_ASSERT_EQUAL(1, saved_props.app_valid);
-
-    TEST_ASSERT_EQUAL(0, HAL_FLASH_Lock_fake.call_count); // not an abort
-    TEST_ASSERT_EQUAL(1, socket_tick_fake.call_count);
-}
-
-void GIVEN_UPDATE_METADATA_state_WHEN_get_props_fails_THEN_aborts_with_FLASH_AND_nothing_saved(void)
-{
-    init_metadata_state(9, 3000, GOOD_CRC);
-    set_props(false, 0, 0);
+    init_swap_state(9, 3000, GOOD_CRC);
+    set_props(false, 0, EMPTY_BANK(), EMPTY_BANK());
     socket_is_connected_fake.return_val = false;
 
     updater_tick(&updater);
@@ -2152,7 +2114,7 @@ void GIVEN_UPDATE_METADATA_state_WHEN_get_props_fails_THEN_aborts_with_FLASH_AND
     TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
 }
 
-void GIVEN_UPDATE_METADATA_state_WHEN_save_props_fails_THEN_aborts_with_FLASH(void)
+void GIVEN_SWAP_state_WHEN_save_props_fails_THEN_aborts_with_FLASH(void)
 {
     struct { bool connected; UpdaterState expected_state; } cases[] = {
         { false, UPDATER_ERROR },
@@ -2162,7 +2124,7 @@ void GIVEN_UPDATE_METADATA_state_WHEN_save_props_fails_THEN_aborts_with_FLASH(vo
     for(uint8_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         RESET_FAKE(HAL_FLASH_Lock);
         RESET_FAKE(save_props);
-        init_metadata_state(9, 3000, GOOD_CRC);
+        init_swap_state(9, 3000, GOOD_CRC);
         set_save_props(false);
         socket_is_connected_fake.return_val = cases[i].connected;
 
@@ -2175,84 +2137,65 @@ void GIVEN_UPDATE_METADATA_state_WHEN_save_props_fails_THEN_aborts_with_FLASH(vo
     }
 }
 
-void GIVEN_downloaded_image_WHEN_updater_ticked_through_verify_copy_and_metadata_THEN_reaches_START_DISCONNECTING(void)
+void GIVEN_SWAP_state_WHEN_ticked_THEN_flash_is_only_touched_through_save_props(void)
 {
-    init_verify_staging_state(3000, GOOD_CRC);
-    crc32_calc_fake.return_val = GOOD_CRC; // staging and app both match
-    set_props(true, 1, 3);
+    init_swap_state(9, 3000, GOOD_CRC);
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(0, HAL_FLASH_Unlock_fake.call_count);
+    TEST_ASSERT_EQUAL(0, flash_erase_app_bank_fake.call_count);
+    TEST_ASSERT_EQUAL(0, flash_write_fake.call_count);
+}
+
+/* ---------- verify + swap, download restart ---------- */
+
+void GIVEN_downloaded_image_WHEN_updater_ticked_through_verify_and_swap_THEN_reaches_START_DISCONNECTING(void)
+{
+    init_verify_download_state(3000, GOOD_CRC);
+    crc32_calc_fake.return_val = GOOD_CRC;
+    set_default_props();
     set_save_props(true);
-    HAL_FLASH_Unlock_fake.return_val = HAL_OK;
-    erase_result = HAL_OK;
-    HAL_FLASHEx_Erase_fake.custom_fake = erase_capture;
-    flash_write_fake.return_val = true;
     updater.fw_version_info.version = 4;
     socket_is_connected_fake.return_val = false; // server closed the connection after the last chunk
 
     updater_tick(&updater);
-    TEST_ASSERT_EQUAL(UPDATER_CPY_STAGING_TO_APP, updater.state);
-    updater_tick(&updater);
-    TEST_ASSERT_EQUAL(UPDATER_VERIFY_APP, updater.state);
-    updater_tick(&updater);
-    TEST_ASSERT_EQUAL(UPDATER_UPDATE_METADATA, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_SWAP_DOWNLOAD_AND_APP_BANKS, updater.state);
     updater_tick(&updater);
     TEST_ASSERT_EQUAL(UPDATER_START_DISCONNECTING, updater.state);
 
     TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
-    TEST_ASSERT_EQUAL(1, flash_write_fake.call_count);
-    TEST_ASSERT_EQUAL(1, HAL_FLASHEx_Erase_fake.call_count);
-    TEST_ASSERT_EQUAL(1, saved_props.app_valid); // last save_props() call is the metadata update
-    TEST_ASSERT_EQUAL(4, saved_props.app0_fw_version);
-    TEST_ASSERT_EQUAL(0, HAL_FLASH_Lock_fake.call_count - HAL_FLASH_Unlock_fake.call_count); // every unlock is paired with a lock
+    TEST_ASSERT_EQUAL(1, save_props_fake.call_count);
+    TEST_ASSERT_EQUAL(BANK_CONFIRMED, saved_props.banks[TEST_DL_BANK].state);
+    TEST_ASSERT_EQUAL(4, saved_props.banks[TEST_DL_BANK].version);
+    TEST_ASSERT_EQUAL(TEST_DL_BANK, saved_props.active_bank);
+    TEST_ASSERT_EQUAL(HAL_FLASH_Unlock_fake.call_count, HAL_FLASH_Lock_fake.call_count);
 }
 
-void GIVEN_app_crc_wrong_on_first_copy_WHEN_updater_ticked_THEN_copied_again_AND_succeeds(void)
+void GIVEN_download_bank_crc_wrong_WHEN_connected_THEN_bank_erased_AND_download_restarts(void)
 {
-    init_verify_staging_state(3000, GOOD_CRC);
-    uint32_t crcs[] = { GOOD_CRC, BAD_CRC, GOOD_CRC }; // staging ok, first app copy bad, second app copy ok
-    SET_RETURN_SEQ(crc32_calc, crcs, 3);
-    set_props(true, 1, 3);
-    set_save_props(true);
-    HAL_FLASH_Unlock_fake.return_val = HAL_OK;
-    erase_result = HAL_OK;
-    HAL_FLASHEx_Erase_fake.custom_fake = erase_capture;
-    flash_write_fake.return_val = true;
-
-    updater_tick(&updater);                                   // VERIFY_STAGING -> CPY
-    updater_tick(&updater);                                   // CPY -> VERIFY_APP
-    updater_tick(&updater);                                   // bad crc
-    TEST_ASSERT_EQUAL(UPDATER_CPY_STAGING_TO_APP, updater.state);
-    TEST_ASSERT_EQUAL(1, updater.copy_retries);
-    updater_tick(&updater);                                   // CPY again
-    TEST_ASSERT_EQUAL(UPDATER_VERIFY_APP, updater.state);
-    updater_tick(&updater);                                   // good crc
-
-    TEST_ASSERT_EQUAL(UPDATER_UPDATE_METADATA, updater.state);
-    TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
-    TEST_ASSERT_EQUAL(0, updater.copy_retries);
-    TEST_ASSERT_EQUAL(2, flash_write_fake.call_count);
-    TEST_ASSERT_EQUAL(2, HAL_FLASHEx_Erase_fake.call_count);
-}
-
-void GIVEN_staging_crc_wrong_WHEN_connected_THEN_staging_erased_AND_download_restarts(void)
-{
-    init_verify_staging_state(3000, GOOD_CRC);
+    init_verify_download_state(3000, GOOD_CRC);
     crc32_calc_fake.return_val = BAD_CRC;
     socket_is_connected_fake.return_val = true;
+    set_default_props();
+    set_save_props(true);
     HAL_FLASH_Unlock_fake.return_val = HAL_OK;
-    erase_result = HAL_OK;
-    HAL_FLASHEx_Erase_fake.custom_fake = erase_capture;
+    flash_erase_app_bank_fake.return_val = true;
 
     updater_tick(&updater);
-    TEST_ASSERT_EQUAL(UPDATER_ERASE_STAGING, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERASE_DOWNLOAD_BANK, updater.state);
 
     updater_tick(&updater);
 
     TEST_ASSERT_EQUAL(UPDATER_START_SEND_GET_FW_CHUNK, updater.state);
     TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
     TEST_ASSERT_EQUAL(0, updater.fw_bytes_received);
-    TEST_ASSERT_EQUAL(FLASH_SECTOR_6, captured_erase.Sector); // staging, not app
+    TEST_ASSERT_EQUAL(TEST_DL_BANK, flash_erase_app_bank_fake.arg0_val); // download bank, not the active one
+    TEST_ASSERT_EQUAL(BANK_INVALID, saved_props.banks[TEST_DL_BANK].state);
     TEST_ASSERT_EQUAL(1, updater.verify_retries);
 }
+
+/* ---------- START_DISCONNECTING / DISCONNECTING ---------- */
 
 void GIVEN_START_DISCONNECTING_state_WHEN_not_connected_AND_no_error_THEN_transitions_to_FINISHED(void)
 {
@@ -2374,6 +2317,8 @@ void GIVEN_disconnect_started_WHEN_connection_callback_reports_disconnected_THEN
     TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
 }
 
+/* ---------- updater_abort() ---------- */
+
 void GIVEN_abort_WHEN_socket_connected_THEN_log_reports_is_connected_true(void)
 {
     init_verify_state(0, 5);
@@ -2426,19 +2371,20 @@ void GIVEN_abort_WHEN_state_is_not_a_known_state_THEN_log_uses_UPDATER_UNKNOWN(v
     TEST_ASSERT_NOT_NULL(strstr(msg, "UPDATER_UNKNOWN"));
 }
 
+/* ---------- full updates ---------- */
+
 void GIVEN_idle_updater_WHEN_update_started_AND_server_has_newer_firmware_THEN_ticked_through_to_FINISHED(void)
 {
     uint8_t payload[] = { 0x01 };
     SendCallback cb;
 
-    // device state: valid app, older version
-    set_props(true, 1, 3);
+    // device state: running from bank 0 (confirmed, v3), bank 1 is free
+    set_default_props();
     set_save_props(true);
     HAL_FLASH_Unlock_fake.return_val = HAL_OK;
-    erase_result = HAL_OK;
-    HAL_FLASHEx_Erase_fake.custom_fake = erase_capture;
+    flash_erase_app_bank_fake.return_val = true;
     flash_write_fake.return_val = true;
-    crc32_calc_fake.return_val = 0xDEADBEEFu; // matches parse_version_ok's crc, for staging and app
+    crc32_calc_fake.return_val = 0xDEADBEEFu; // matches parse_version_ok's crc
     parse_fw_version_info_fake.custom_fake = parse_version_ok; // version 7, 2048 bytes
 
     init_updater(UPDATER_IDLE);
@@ -2462,11 +2408,13 @@ void GIVEN_idle_updater_WHEN_update_started_AND_server_has_newer_firmware_THEN_t
     notify_data(SOCKET_STATUS_OK, payload, sizeof(payload));
     TEST_ASSERT_EQUAL(UPDATER_VERIFY_FW_VERSION, updater.state);
 
-    // verify version, erase staging
+    // verify version, erase the download bank
     updater_tick(&updater);
-    TEST_ASSERT_EQUAL(UPDATER_ERASE_STAGING, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERASE_DOWNLOAD_BANK, updater.state);
+    TEST_ASSERT_EQUAL(APP_BANK_1, updater.download_bank);
     updater_tick(&updater);
     TEST_ASSERT_EQUAL(UPDATER_START_SEND_GET_FW_CHUNK, updater.state);
+    TEST_ASSERT_EQUAL(APP_BANK_1, flash_erase_app_bank_fake.arg0_val);
 
     // two chunks of 1024 bytes
     get_fw_chunk_request_fake.return_val = 12;
@@ -2480,16 +2428,15 @@ void GIVEN_idle_updater_WHEN_update_started_AND_server_has_newer_firmware_THEN_t
         TEST_ASSERT_EQUAL(UPDATER_SAVE_CHUNK, updater.state);
         updater_tick(&updater);
     }
-    TEST_ASSERT_EQUAL(UPDATER_VERIFY_STAGING, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_VERIFY_DOWNLOAD_BANK, updater.state);
     TEST_ASSERT_EQUAL(2048, updater.fw_bytes_received);
+    TEST_ASSERT_EQUAL(2, flash_write_fake.call_count);
+    TEST_ASSERT_EQUAL_HEX32(flash_bank_addr(APP_BANK_1),        flash_write_fake.arg0_history[0]);
+    TEST_ASSERT_EQUAL_HEX32(flash_bank_addr(APP_BANK_1) + 1024, flash_write_fake.arg0_history[1]);
 
-    // verify staging, copy, verify app, metadata
+    // verify download bank, swap banks
     updater_tick(&updater);
-    TEST_ASSERT_EQUAL(UPDATER_CPY_STAGING_TO_APP, updater.state);
-    updater_tick(&updater);
-    TEST_ASSERT_EQUAL(UPDATER_VERIFY_APP, updater.state);
-    updater_tick(&updater);
-    TEST_ASSERT_EQUAL(UPDATER_UPDATE_METADATA, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_SWAP_DOWNLOAD_AND_APP_BANKS, updater.state);
     updater_tick(&updater);
     TEST_ASSERT_EQUAL(UPDATER_START_DISCONNECTING, updater.state);
 
@@ -2503,11 +2450,14 @@ void GIVEN_idle_updater_WHEN_update_started_AND_server_has_newer_firmware_THEN_t
     TEST_ASSERT_EQUAL(UPDATER_FINISHED, updater.state);
     TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
 
-    // new firmware recorded
-    TEST_ASSERT_EQUAL(7, saved_props.app0_fw_version);
-    TEST_ASSERT_EQUAL(2048, saved_props.app0_fw_length);
-    TEST_ASSERT_EQUAL_HEX32(0xDEADBEEFu, saved_props.app0_fw_crc);
-    TEST_ASSERT_EQUAL(1, saved_props.app_valid);
+    // new firmware recorded in bank 1 and bank 1 is now active; bank 0 stays as the previous image
+    TEST_ASSERT_EQUAL(BANK_CONFIRMED, saved_props.banks[1].state);
+    TEST_ASSERT_EQUAL(7, saved_props.banks[1].version);
+    TEST_ASSERT_EQUAL(2048, saved_props.banks[1].length);
+    TEST_ASSERT_EQUAL_HEX32(0xDEADBEEFu, saved_props.banks[1].crc32);
+    TEST_ASSERT_EQUAL(1, saved_props.active_bank);
+    TEST_ASSERT_EQUAL(BANK_CONFIRMED, saved_props.banks[0].state);
+    TEST_ASSERT_EQUAL(3, saved_props.banks[0].version);
 
     // flash is never left unlocked, and nothing aborted
     TEST_ASSERT_EQUAL(HAL_FLASH_Unlock_fake.call_count, HAL_FLASH_Lock_fake.call_count);
@@ -2517,7 +2467,7 @@ void GIVEN_idle_updater_WHEN_server_has_same_firmware_THEN_ends_in_FINISHED_with
 {
     uint8_t payload[] = { 0x01 };
 
-    set_props(true, 1, 7); // same version as parse_version_ok reports
+    set_props(true, 0, make_bank(BANK_CONFIRMED, 7, 2048, 0xDEADBEEFu), EMPTY_BANK()); // same version as parse_version_ok
     parse_fw_version_info_fake.custom_fake = parse_version_ok;
 
     init_updater(UPDATER_IDLE);
@@ -2545,7 +2495,7 @@ void GIVEN_idle_updater_WHEN_server_has_same_firmware_THEN_ends_in_FINISHED_with
     TEST_ASSERT_EQUAL(UPDATER_FINISHED, updater.state);
     TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
     TEST_ASSERT_EQUAL(0, HAL_FLASH_Unlock_fake.call_count);
-    TEST_ASSERT_EQUAL(0, HAL_FLASHEx_Erase_fake.call_count);
+    TEST_ASSERT_EQUAL(0, flash_erase_app_bank_fake.call_count);
     TEST_ASSERT_EQUAL(0, flash_write_fake.call_count);
     TEST_ASSERT_EQUAL(0, save_props_fake.call_count);
 }
@@ -2667,25 +2617,32 @@ int main(void)
     printf("[VERIFY_FW_VERSION]-----------------------------------\n");
     printf("Image size checks\n");
     RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_is_0_THEN_aborts_with_IMAGE_0_SIZE);
-    RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_exceeds_app_area_THEN_aborts_with_IMAGE_TOO_LARGE);
-    RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_is_exactly_app_area_THEN_accepted);
+    RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_exceeds_download_bank_THEN_aborts_with_IMAGE_TOO_LARGE);
+    RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_is_exactly_bank_size_THEN_accepted);
     RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_is_1_THEN_accepted);
     RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_size_invalid_AND_socket_connected_THEN_goes_to_START_DISCONNECTING);
 
     printf("Props and update decision\n");
     RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_get_props_fails_THEN_aborts_with_FLASH);
-    RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_update_needed_THEN_transitions_to_ERASE_STAGING);
+    RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_update_needed_THEN_download_bank_is_the_inactive_one);
+    RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_update_needed_THEN_transitions_to_ERASE_DOWNLOAD_BANK);
+    RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_only_the_inactive_bank_is_confirmed_THEN_its_version_is_ignored);
     RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_update_not_needed_THEN_transitions_to_START_DISCONNECTING_without_error);
     RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_update_not_needed_THEN_flash_not_touched);
     printf("\n");
 
-    printf("[ERASE_STAGING]---------------------------------------\n");
-    RUN_TEST(GIVEN_ERASE_STAGING_state_WHEN_flash_unlock_fails_THEN_aborts_with_FLASH_AND_nothing_erased);
-    RUN_TEST(GIVEN_ERASE_STAGING_state_WHEN_erase_fails_THEN_aborts_with_FLASH_AND_flash_locked);
-    RUN_TEST(GIVEN_ERASE_STAGING_state_WHEN_flash_fails_AND_socket_connected_THEN_goes_to_START_DISCONNECTING);
-    RUN_TEST(GIVEN_ERASE_STAGING_state_WHEN_erase_succeeds_THEN_erases_staging_sectors_AND_locks_flash_AND_transitions_to_START_SEND_GET_FW_CHUNK);
+    printf("[ERASE_DOWNLOAD_BANK]---------------------------------\n");
+    RUN_TEST(GIVEN_ERASE_DOWNLOAD_BANK_state_WHEN_get_props_fails_THEN_aborts_with_FLASH_AND_nothing_erased);
+    RUN_TEST(GIVEN_ERASE_DOWNLOAD_BANK_state_WHEN_save_props_fails_THEN_aborts_with_FLASH_AND_nothing_erased);
+    RUN_TEST(GIVEN_ERASE_DOWNLOAD_BANK_state_WHEN_flash_unlock_fails_THEN_aborts_with_FLASH_AND_nothing_erased);
+    RUN_TEST(GIVEN_ERASE_DOWNLOAD_BANK_state_WHEN_erase_fails_THEN_aborts_with_FLASH_AND_flash_locked);
+    RUN_TEST(GIVEN_ERASE_DOWNLOAD_BANK_state_WHEN_flash_fails_AND_socket_connected_THEN_goes_to_START_DISCONNECTING);
+    RUN_TEST(GIVEN_ERASE_DOWNLOAD_BANK_state_WHEN_erase_succeeds_THEN_erases_download_bank_AND_locks_flash_AND_transitions_to_START_SEND_GET_FW_CHUNK);
+    RUN_TEST(GIVEN_ERASE_DOWNLOAD_BANK_state_WHEN_download_bank_is_bank_0_THEN_bank_0_is_erased);
+    RUN_TEST(GIVEN_ERASE_DOWNLOAD_BANK_state_WHEN_ticked_THEN_download_bank_is_marked_INVALID_in_props_AND_rest_untouched);
+    RUN_TEST(GIVEN_ERASE_DOWNLOAD_BANK_state_WHEN_ticked_THEN_bank_is_invalidated_before_it_is_erased);
     RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_update_needed_THEN_two_ticks_reach_START_SEND_GET_FW_CHUNK);
-    RUN_TEST(GIVEN_ERASE_STAGING_state_WHEN_ticked_THEN_socket_ticked_once);
+    RUN_TEST(GIVEN_ERASE_DOWNLOAD_BANK_state_WHEN_ticked_THEN_socket_ticked_once);
     printf("\n");
 
     printf("[GET_FW_CHUNK]-----------------------------------------\n");
@@ -2718,57 +2675,38 @@ int main(void)
 
     printf("[SAVE_CHUNK]-------------------------------------------\n");
     RUN_TEST(GIVEN_SAVE_CHUNK_state_WHEN_more_bytes_expected_THEN_chunk_written_AND_transitions_to_START_SEND_GET_FW_CHUNK);
-    RUN_TEST(GIVEN_SAVE_CHUNK_state_WHEN_chunk_is_not_the_first_THEN_written_at_staging_address_plus_offset);
-    RUN_TEST(GIVEN_SAVE_CHUNK_state_WHEN_last_chunk_saved_THEN_transitions_to_VERIFY_STAGING);
+    RUN_TEST(GIVEN_SAVE_CHUNK_state_WHEN_chunk_is_not_the_first_THEN_written_at_download_bank_address_plus_offset);
+    RUN_TEST(GIVEN_SAVE_CHUNK_state_WHEN_download_bank_is_bank_0_THEN_written_to_bank_0);
+    RUN_TEST(GIVEN_SAVE_CHUNK_state_WHEN_last_chunk_saved_THEN_transitions_to_VERIFY_DOWNLOAD_BANK);
     RUN_TEST(GIVEN_SAVE_CHUNK_state_WHEN_flash_unlock_fails_THEN_aborts_with_FLASH_AND_nothing_written);
     RUN_TEST(GIVEN_SAVE_CHUNK_state_WHEN_flash_write_fails_THEN_aborts_with_FLASH_AND_progress_not_advanced);
 
     printf("Full chunk loop\n");
-    RUN_TEST(GIVEN_image_of_two_chunks_WHEN_updater_ticked_through_the_download_THEN_reaches_VERIFY_STAGING);
+    RUN_TEST(GIVEN_image_of_two_chunks_WHEN_updater_ticked_through_the_download_THEN_reaches_VERIFY_DOWNLOAD_BANK);
     printf("\n");
 
-    printf("[VERIFY_STAGING]---------------------------------------\n");
-    RUN_TEST(GIVEN_VERIFY_STAGING_state_WHEN_crc_matches_THEN_transitions_to_CPY_STAGING_TO_APP_AND_verify_retries_reset);
-    RUN_TEST(GIVEN_VERIFY_STAGING_state_WHEN_crc_matches_AND_socket_not_connected_THEN_still_transitions_to_CPY_STAGING_TO_APP);
-    RUN_TEST(GIVEN_VERIFY_STAGING_state_WHEN_crc_mismatch_AND_retries_left_AND_connected_THEN_redownloads_from_scratch);
-    RUN_TEST(GIVEN_VERIFY_STAGING_state_WHEN_crc_mismatch_AND_retries_exhausted_THEN_aborts_with_IMAGE_CORRUPTED);
-    RUN_TEST(GIVEN_VERIFY_STAGING_state_WHEN_crc_mismatch_AND_socket_not_connected_THEN_aborts_without_retry);
-    RUN_TEST(GIVEN_VERIFY_STAGING_state_WHEN_ticked_THEN_app_area_not_touched);
+    printf("[VERIFY_DOWNLOAD_BANK]---------------------------------\n");
+    RUN_TEST(GIVEN_VERIFY_DOWNLOAD_BANK_state_WHEN_crc_matches_THEN_transitions_to_SWAP_AND_verify_retries_reset);
+    RUN_TEST(GIVEN_VERIFY_DOWNLOAD_BANK_state_WHEN_crc_matches_AND_socket_not_connected_THEN_still_transitions_to_SWAP);
+    RUN_TEST(GIVEN_VERIFY_DOWNLOAD_BANK_state_WHEN_crc_mismatch_AND_retries_left_AND_connected_THEN_redownloads_from_scratch);
+    RUN_TEST(GIVEN_VERIFY_DOWNLOAD_BANK_state_WHEN_crc_mismatch_AND_retries_exhausted_THEN_aborts_with_IMAGE_CORRUPTED);
+    RUN_TEST(GIVEN_VERIFY_DOWNLOAD_BANK_state_WHEN_crc_mismatch_AND_socket_not_connected_THEN_aborts_without_retry);
+    RUN_TEST(GIVEN_VERIFY_DOWNLOAD_BANK_state_WHEN_ticked_THEN_flash_and_props_not_touched);
     printf("\n");
 
-    printf("[CPY_STAGING_TO_APP]-----------------------------------\n");
-    printf("Successful copy\n");
-    RUN_TEST(GIVEN_CPY_STAGING_TO_APP_state_WHEN_everything_succeeds_THEN_app_replaced_AND_transitions_to_VERIFY_APP);
-    RUN_TEST(GIVEN_CPY_STAGING_TO_APP_state_WHEN_app_is_valid_THEN_it_is_invalidated_before_anything_is_erased);
-    RUN_TEST(GIVEN_CPY_STAGING_TO_APP_state_WHEN_app_already_invalid_THEN_props_not_saved_again);
-
-    printf("Failures\n");
-    RUN_TEST(GIVEN_CPY_STAGING_TO_APP_state_WHEN_received_size_differs_from_expected_THEN_aborts_with_LOGIC_AND_nothing_touched);
-    RUN_TEST(GIVEN_CPY_STAGING_TO_APP_state_WHEN_get_props_fails_THEN_aborts_with_FLASH_AND_nothing_erased);
-    RUN_TEST(GIVEN_CPY_STAGING_TO_APP_state_WHEN_invalidating_app_fails_THEN_aborts_with_FLASH_AND_app_not_erased);
-    RUN_TEST(GIVEN_CPY_STAGING_TO_APP_state_WHEN_flash_unlock_fails_THEN_aborts_with_FLASH_AND_app_not_erased);
-    RUN_TEST(GIVEN_CPY_STAGING_TO_APP_state_WHEN_erase_fails_THEN_aborts_with_APP_SECTOR_CORRUPTED_AND_nothing_written);
-    RUN_TEST(GIVEN_CPY_STAGING_TO_APP_state_WHEN_flash_write_fails_THEN_aborts_with_APP_SECTOR_CORRUPTED);
+    printf("[SWAP_DOWNLOAD_AND_APP_BANKS]--------------------------\n");
+    RUN_TEST(GIVEN_SWAP_state_WHEN_props_saved_THEN_new_firmware_recorded_AND_bank_activated_AND_transitions_to_START_DISCONNECTING);
+    RUN_TEST(GIVEN_SWAP_state_WHEN_props_saved_THEN_previous_bank_info_is_kept_as_it_was);
+    RUN_TEST(GIVEN_SWAP_state_WHEN_download_bank_is_bank_0_THEN_bank_0_confirmed_AND_activated);
+    RUN_TEST(GIVEN_SWAP_state_WHEN_received_size_differs_from_expected_THEN_aborts_with_LOGIC_AND_props_untouched);
+    RUN_TEST(GIVEN_SWAP_state_WHEN_get_props_fails_THEN_aborts_with_FLASH_AND_nothing_saved);
+    RUN_TEST(GIVEN_SWAP_state_WHEN_save_props_fails_THEN_aborts_with_FLASH);
+    RUN_TEST(GIVEN_SWAP_state_WHEN_ticked_THEN_flash_is_only_touched_through_save_props);
     printf("\n");
 
-    printf("[VERIFY_APP]-------------------------------------------\n");
-    RUN_TEST(GIVEN_VERIFY_APP_state_WHEN_crc_matches_THEN_transitions_to_UPDATE_METADATA_AND_copy_retries_reset);
-    RUN_TEST(GIVEN_VERIFY_APP_state_WHEN_crc_mismatch_AND_retries_left_THEN_copies_again);
-    RUN_TEST(GIVEN_VERIFY_APP_state_WHEN_crc_mismatch_AND_socket_not_connected_THEN_still_copies_again);
-    RUN_TEST(GIVEN_VERIFY_APP_state_WHEN_crc_mismatch_AND_retries_exhausted_THEN_aborts_with_APP_SECTOR_CORRUPTED);
-    RUN_TEST(GIVEN_VERIFY_APP_state_WHEN_ticked_THEN_metadata_not_touched);
-    printf("\n");
-
-    printf("[UPDATE_METADATA]--------------------------------------\n");
-    RUN_TEST(GIVEN_UPDATE_METADATA_state_WHEN_props_saved_THEN_new_firmware_recorded_AND_transitions_to_START_DISCONNECTING);
-    RUN_TEST(GIVEN_UPDATE_METADATA_state_WHEN_get_props_fails_THEN_aborts_with_FLASH_AND_nothing_saved);
-    RUN_TEST(GIVEN_UPDATE_METADATA_state_WHEN_save_props_fails_THEN_aborts_with_FLASH);
-    printf("\n");
-
-    printf("[Verify, copy and metadata flows]----------------------\n");
-    RUN_TEST(GIVEN_downloaded_image_WHEN_updater_ticked_through_verify_copy_and_metadata_THEN_reaches_START_DISCONNECTING);
-    RUN_TEST(GIVEN_app_crc_wrong_on_first_copy_WHEN_updater_ticked_THEN_copied_again_AND_succeeds);
-    RUN_TEST(GIVEN_staging_crc_wrong_WHEN_connected_THEN_staging_erased_AND_download_restarts);
+    printf("[Verify and swap flows]--------------------------------\n");
+    RUN_TEST(GIVEN_downloaded_image_WHEN_updater_ticked_through_verify_and_swap_THEN_reaches_START_DISCONNECTING);
+    RUN_TEST(GIVEN_download_bank_crc_wrong_WHEN_connected_THEN_bank_erased_AND_download_restarts);
     printf("\n");
 
     printf("[START_DISCONNECTING]----------------------------------\n");
