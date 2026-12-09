@@ -214,7 +214,7 @@ static void state_erase_download_bank(Updater *u)
         return;
     }
 
-    props.banks[u->download_bank].state = BANK_PENDING;
+    props.banks[u->download_bank].state = BANK_INVALID;
 
     if(!save_props(&props)) {
         updater_printf(u, "[UPDATER]: Failed to save props before APP_BANK_%d erase\r\n", u->download_bank);

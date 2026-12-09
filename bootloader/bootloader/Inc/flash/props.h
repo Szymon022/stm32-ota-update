@@ -10,8 +10,7 @@
 
 typedef enum {
     BANK_INVALID    = 0,
-    BANK_PENDING    = 1,
-    BANK_CONFIRMED  = 2
+    BANK_CONFIRMED  = 1
 } BankState;
 
 typedef struct {

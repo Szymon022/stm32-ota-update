@@ -168,6 +168,7 @@ int main(void)
       espinit_tick(&init);
   }
 
+  UART_WRITE_LITERAL(&lenovo_uart, "\r\n");
   if(init.state == ESP_INIT_ERROR) {
       UART_WRITE_LITERAL(&lenovo_uart, "[BOOTLOADER]: ESP INIT ERROR\r\n");
   } else {

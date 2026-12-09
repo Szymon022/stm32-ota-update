@@ -8,7 +8,6 @@
 static bool is_valid_bank_state_val(BankState state)
 {
     return (state == BANK_INVALID) ||
-           (state == BANK_PENDING) ||
            (state == BANK_CONFIRMED);
 }
 
