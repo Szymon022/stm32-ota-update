@@ -2,17 +2,19 @@
 #include <stdint.h>
 #include <string.h>
 
-uint8_t get_version_request(uint8_t *buffer, uint16_t max_length)
+uint8_t get_version_request(uint8_t *buffer, uint16_t max_length, uint8_t app_bank)
 {
-    if(!buffer || max_length < 1) return 0;
+    if(!buffer || max_length < 2) return 0;
+    if(app_bank != 0 && app_bank != 1) return 0;
 
     buffer[0] = UPDATE_CMD_GET_FW_VERSION;
-    return 1;
+    buffer[1] = app_bank;
+    return 2;
 }
 
-uint8_t get_fw_chunk_request(uint32_t chunk_offset, uint16_t chunk_length, uint8_t *buffer, uint16_t max_length)
+uint8_t get_fw_chunk_request(uint32_t chunk_offset, uint16_t chunk_length, uint8_t app_bank, uint8_t *buffer, uint16_t max_length)
 {
-    if(!buffer || max_length < 0) return 0;
+    if(!buffer || max_length < 8) return 0;
 
     buffer[0] = UPDATE_CMD_GET_FW_CHUNK;
     buffer[1] = chunk_offset & 0xFF;
@@ -21,7 +23,8 @@ uint8_t get_fw_chunk_request(uint32_t chunk_offset, uint16_t chunk_length, uint8
     buffer[4] = (chunk_offset >> 24) & 0xFF;
     buffer[5] = chunk_length & 0xFF;
     buffer[6] = (chunk_length >> 8) & 0xFF;
-    return 7;
+    buffer[7] = app_bank;
+    return 8;
 }
 
 static uint32_t read_uint32_t_le(uint8_t *bytes)

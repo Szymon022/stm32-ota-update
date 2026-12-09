@@ -151,7 +151,7 @@ static void on_get_fw_version_send(SocketStatus status, void *context)
 
 static void state_start_get_fw_version(Updater *u)
 {
-    u->request_length = get_version_request(u->request_buffer, sizeof(u->request_buffer));
+    u->request_length = get_version_request(u->request_buffer, sizeof(u->request_buffer), u->download_bank);
     if(u->request_length == 0) {
         updater_abort(u, UPDATER_ERROR_LOGIC);
         return;
@@ -264,7 +264,7 @@ static void state_start_get_fw_chunk(Updater *u)
 {
     uint32_t bytes_left = u->fw_version_info.total_size - u->fw_bytes_received;
     uint16_t chunk_size = (bytes_left > sizeof(u->fw_chunk)) ? sizeof(u->fw_chunk) : bytes_left;
-    u->request_length = get_fw_chunk_request(u->fw_bytes_received, chunk_size, u->request_buffer, sizeof(u->request_buffer));
+    u->request_length = get_fw_chunk_request(u->fw_bytes_received, chunk_size, u->download_bank, u->request_buffer, sizeof(u->request_buffer));
     if(u->request_length == 0) {
         updater_abort(u, UPDATER_ERROR_LOGIC);
         return;
