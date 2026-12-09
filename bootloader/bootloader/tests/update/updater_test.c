@@ -942,7 +942,7 @@ static bool get_props_mock(Properties *out)
 static void set_props(bool ok, uint8_t app_valid, uint32_t fw_version)
 {
     memset(&mock_props, 0, sizeof(mock_props));
-    mock_props.app0_valid = app_valid;
+    mock_props.app_valid = app_valid;
     mock_props.app0_fw_version = fw_version;
     mock_props_result = ok;
     get_props_fake.custom_fake = get_props_mock;
@@ -1912,7 +1912,7 @@ void GIVEN_CPY_STAGING_TO_APP_state_WHEN_app_is_valid_THEN_it_is_invalidated_bef
     TEST_ASSERT_EQUAL_PTR((void *)socket_tick,        fff.call_history[6]);
 
     TEST_ASSERT_EQUAL(1, save_props_fake.call_count);
-    TEST_ASSERT_EQUAL(0, saved_props.app0_valid);
+    TEST_ASSERT_EQUAL(0, saved_props.app_valid);
 }
 
 void GIVEN_CPY_STAGING_TO_APP_state_WHEN_app_already_invalid_THEN_props_not_saved_again(void)
@@ -2132,7 +2132,7 @@ void GIVEN_UPDATE_METADATA_state_WHEN_props_saved_THEN_new_firmware_recorded_AND
     TEST_ASSERT_EQUAL(9, saved_props.app0_fw_version);
     TEST_ASSERT_EQUAL(3000, saved_props.app0_fw_length);
     TEST_ASSERT_EQUAL_HEX32(GOOD_CRC, saved_props.app0_fw_crc);
-    TEST_ASSERT_EQUAL(1, saved_props.app0_valid);
+    TEST_ASSERT_EQUAL(1, saved_props.app_valid);
 
     TEST_ASSERT_EQUAL(0, HAL_FLASH_Lock_fake.call_count); // not an abort
     TEST_ASSERT_EQUAL(1, socket_tick_fake.call_count);
@@ -2200,7 +2200,7 @@ void GIVEN_downloaded_image_WHEN_updater_ticked_through_verify_copy_and_metadata
     TEST_ASSERT_EQUAL(UPDATER_ERROR_NONE, updater.error);
     TEST_ASSERT_EQUAL(1, flash_write_fake.call_count);
     TEST_ASSERT_EQUAL(1, HAL_FLASHEx_Erase_fake.call_count);
-    TEST_ASSERT_EQUAL(1, saved_props.app0_valid); // last save_props() call is the metadata update
+    TEST_ASSERT_EQUAL(1, saved_props.app_valid); // last save_props() call is the metadata update
     TEST_ASSERT_EQUAL(4, saved_props.app0_fw_version);
     TEST_ASSERT_EQUAL(0, HAL_FLASH_Lock_fake.call_count - HAL_FLASH_Unlock_fake.call_count); // every unlock is paired with a lock
 }
@@ -2507,7 +2507,7 @@ void GIVEN_idle_updater_WHEN_update_started_AND_server_has_newer_firmware_THEN_t
     TEST_ASSERT_EQUAL(7, saved_props.app0_fw_version);
     TEST_ASSERT_EQUAL(2048, saved_props.app0_fw_length);
     TEST_ASSERT_EQUAL_HEX32(0xDEADBEEFu, saved_props.app0_fw_crc);
-    TEST_ASSERT_EQUAL(1, saved_props.app0_valid);
+    TEST_ASSERT_EQUAL(1, saved_props.app_valid);
 
     // flash is never left unlocked, and nothing aborted
     TEST_ASSERT_EQUAL(HAL_FLASH_Unlock_fake.call_count, HAL_FLASH_Lock_fake.call_count);
