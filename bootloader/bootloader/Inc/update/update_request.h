@@ -21,8 +21,8 @@ typedef struct {
     uint32_t crc32;
 } FwVersionInfo;
 
-uint8_t get_version_request(uint8_t *buffer, uint16_t max_length);
-uint8_t get_fw_chunk_request(uint32_t chunk_offset, uint16_t chunk_length, uint8_t *buffer, uint16_t max_length);
+uint8_t get_version_request(uint8_t *buffer, uint16_t max_length, uint8_t app_bank);
+uint8_t get_fw_chunk_request(uint32_t chunk_offset, uint16_t chunk_length, uint8_t app_bank, uint8_t *buffer, uint16_t max_length);
 
 bool parse_fw_version_info(uint8_t *buffer, uint16_t length, FwVersionInfo *fw_info);
 bool parse_fw_chunk(uint8_t *buffer, uint16_t length, uint16_t max_length, uint8_t *chunk_bytes, uint16_t *chunk_length);

@@ -224,15 +224,16 @@ CXXFLAGS += $(ASSEMBLER_LIST_OUTPUT_FLAG)
 # link script
 LDSCRIPT = STM32F446XX_FLASH.ld
 
+FLASH_ORIGIN ?= 0x08010000
+
 # libraries
 LIBS = -lc -lm -lnosys 
 LIBDIR = \
 
-
 # Additional LD Flags from config file
-ADDITIONALLDFLAGS = -Wl,--print-memory-usage -specs=nano.specs 
+ADDITIONALLDFLAGS = -Wl,--print-memory-usage -specs=nano.specs -Wl,--defsym=__FLASH_ORIGIN=$(FLASH_ORIGIN) 
 
-LDFLAGS = $(MCU) $(ADDITIONALLDFLAGS) -T$(LDSCRIPT) $(LIBDIR) $(LIBS) -Wl,-Map=$(BUILD_DIRECTORY)/$(TARGET).map,--cref -Wl,--gc-sections
+LDFLAGS = $(MCU) $(ADDITIONALLDFLAGS) -T$(LDSCRIPT) $(LIBDIR) $(LIBS) -Wl,-Map=$(RELEASE_DIRECTORY)/$(TARGET).map,--cref -Wl,--gc-sections
 
 #######################################
 # build the application

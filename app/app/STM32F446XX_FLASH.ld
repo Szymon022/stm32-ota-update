@@ -60,10 +60,14 @@ _Min_Heap_Size = 0x200;      /* required amount of heap  */
 _Min_Stack_Size = 0x400; /* required amount of stack */
 
 /* Specify the memory areas */
+
+__FLASH_ORIGIN = DEFINED(__FLASH_ORIGIN) ? __FLASH_ORIGIN : 0x8010000;
+__FLASH_LENGTH = DEFINED(__FLASH_LENGTH) ? __FLASH_LENGTH : 192K;
+
 MEMORY
 {
 RAM (xrw)      : ORIGIN = 0x20000000, LENGTH = 128K
-FLASH (rx)      : ORIGIN = 0x8010000, LENGTH = 192K
+FLASH (rx)      : ORIGIN = __FLASH_ORIGIN, LENGTH = __FLASH_LENGTH
 }
 
 /* Define output sections */

@@ -49,17 +49,15 @@ static const char *updater_state_to_str(UpdaterState state)
 
         CASE_STR(UPDATER_VERIFY_FW_VERSION);
 
-        CASE_STR(UPDATER_ERASE_STAGING);
+        CASE_STR(UPDATER_ERASE_DOWNLOAD_BANK);
 
         CASE_STR(UPDATER_START_SEND_GET_FW_CHUNK);
         CASE_STR(UPDATER_SENDING_GET_FW_CHUNK);
         CASE_STR(UPDATER_WAIT_FOR_FW_CHUNK);
 
         CASE_STR(UPDATER_SAVE_CHUNK);
-        CASE_STR(UPDATER_VERIFY_STAGING);
-        CASE_STR(UPDATER_CPY_STAGING_TO_APP);
-        CASE_STR(UPDATER_VERIFY_APP);
-        CASE_STR(UPDATER_UPDATE_METADATA);
+        CASE_STR(UPDATER_VERIFY_DOWNLOAD_BANK);
+        CASE_STR(UPDATER_SWAP_DOWNLOAD_AND_APP_BANKS);
 
         CASE_STR(UPDATER_START_DISCONNECTING);
         CASE_STR(UPDATER_DISCONNECTING);
@@ -153,7 +151,18 @@ static void on_get_fw_version_send(SocketStatus status, void *context)
 
 static void state_start_get_fw_version(Updater *u)
 {
-    u->request_length = get_version_request(u->request_buffer, sizeof(u->request_buffer));
+    Properties props;
+    if(!get_props(&props)) {
+        updater_printf(u, "[UPDATER]: Failed to read props at UPDATER_START_SEND_GET_FW_VERSION. Aborting update.\r\n");
+        updater_abort(u, UPDATER_ERROR_FLASH);
+        return;
+    }
+
+    u->download_bank = 1 - props.active_bank;
+    u->download_bank_addr = flash_bank_addr(u->download_bank);
+    u->download_bank_max_len = flash_bank_length(u->download_bank);
+
+    u->request_length = get_version_request(u->request_buffer, sizeof(u->request_buffer), u->download_bank);
     if(u->request_length == 0) {
         updater_abort(u, UPDATER_ERROR_LOGIC);
         return;
@@ -175,51 +184,65 @@ static void state_verify_fw_version(Updater *u)
         return;
     }
 
-    if(u->fw_version_info.total_size > FLASH_STAGING_LEN || u->fw_version_info.total_size > FLASH_APP_LEN) {
-        updater_printf(u, "[UPDATER]: Firmware image too large (FLASH_STAGING_LEN=%d, FLASH_APP_LEN=%d. Received=%d). Aborting update.\r\n",
-                FLASH_STAGING_LEN, FLASH_APP_LEN, u->fw_version_info.total_size);
-        updater_abort(u, UPDATER_ERROR_IMAGE_TOO_LARGE);
-        return;
-    } 
+    FwVersionInfo *info = &u->fw_version_info;
 
-    Properties props;
-    if(!get_props(&props)) {
-        updater_printf(u, "[UPDATER]: Failed to read props. Aborting update.\r\n");
-        updater_abort(u, UPDATER_ERROR_FLASH);
+    if(info->total_size > u->download_bank_max_len) {
+        updater_printf(u, "[UPDATER]: Firmware image too large (APP_BANK_%d=%d bytes, Received=%d bytes). Aborting update.\r\n",
+                u->download_bank, u->download_bank_max_len, info->total_size);
+        updater_abort(u, UPDATER_ERROR_IMAGE_TOO_LARGE);
         return;
     }
     
-    if(!props.app_valid || props.fw_version < u->fw_version_info.version) {
-        updater_printf(u, "[UPDATER]: Needs update. Local version=%d. Server version=%d. Erasing staging\r\n", props.fw_version, u->fw_version_info.version);
-        u->state = UPDATER_ERASE_STAGING;
+    Properties props;
+    if(!get_props(&props)) {
+        updater_printf(u, "[UPDATER]: Failed to read props at UPDATER_VERIFY_FW_VERSION. Aborting update.\r\n");
+        updater_abort(u, UPDATER_ERROR_FLASH);
+        return;
+    }
+
+    BankInfo *current_bank = &props.banks[props.active_bank];
+    uint32_t current_version = current_bank->version;
+
+    if(current_bank->state != BANK_CONFIRMED || current_version < info->version) {
+        updater_printf(u, "[UPDATER]: Needs update. Local version=%d. Server version=%d. Erasing APP_BANK_%d\r\n", current_version, info->version, u->download_bank);
+        u->state = UPDATER_ERASE_DOWNLOAD_BANK;
     } else {
-        updater_printf(u, "[UPDATER]: Update not needed: Local version=%d. Server version=%d. [app_valid=%d]. Aborting update\r\n", props.fw_version, u->fw_version_info.version, props.app_valid);
+        updater_printf(u, "[UPDATER]: Update not needed: Local version=%d. Server version=%d. [bank_state=%d]. Aborting update\r\n", current_version, info->version, current_bank->state);
         u->state = UPDATER_START_DISCONNECTING;
     }
 }
 
-static void state_erase_staging(Updater *u)
+static void state_erase_download_bank(Updater *u)
 {
+    Properties props;
+    if(!get_props(&props)) {
+        updater_printf(u, "[UPDATER]: Failed to get props before APP_BANK_%d erase\r\n", u->download_bank);
+        updater_abort(u, UPDATER_ERROR_FLASH);
+        return;
+    }
+
+    props.banks[u->download_bank].state = BANK_INVALID;
+
+    if(!save_props(&props)) {
+        updater_printf(u, "[UPDATER]: Failed to save props before APP_BANK_%d erase\r\n", u->download_bank);
+        updater_abort(u, UPDATER_ERROR_FLASH);
+        return;
+    }
+
     if(HAL_FLASH_Unlock() != HAL_OK) {
-        updater_printf(u, "[UPDATER]: Failed to unlock flash\r\n");
+        updater_printf(u, "[UPDATER]: Failed to unlock flash in UPDATER_ERASE_DOWNLOAD_BANK\r\n");
         updater_abort(u, UPDATER_ERROR_FLASH);
         return;
     }
 
-    FLASH_EraseInitTypeDef erase;
-    erase.TypeErase = FLASH_TYPEERASE_SECTORS;
-    erase.Sector = FLASH_SECTOR_6;
-    erase.NbSectors = 2; //erase 6 and 7 sector
-    erase.VoltageRange = FLASH_VOLTAGE_RANGE_3;
-
-    uint32_t sector_error = 0;
-    if(HAL_FLASHEx_Erase(&erase, &sector_error) != HAL_OK) {
-        updater_printf(u, "[UPDATER]: Failed to erase staging\r\n");
+    if(!flash_erase_app_bank(u->download_bank)) {
+        updater_printf(u, "[UPDATER]: Failed to erase APP_BANK_%d\r\n", u->download_bank);
         updater_abort(u, UPDATER_ERROR_FLASH);
         return;
     }
+
     HAL_FLASH_Lock();
-    updater_printf(u, "[UPDATER]: Erased staging\r\n");
+    updater_printf(u, "[UPDATER]: Erased APP_BANK_%d\r\n", u->download_bank);
     u->state = UPDATER_START_SEND_GET_FW_CHUNK;
 }
 
@@ -248,7 +271,7 @@ static void state_start_get_fw_chunk(Updater *u)
 {
     uint32_t bytes_left = u->fw_version_info.total_size - u->fw_bytes_received;
     uint16_t chunk_size = (bytes_left > sizeof(u->fw_chunk)) ? sizeof(u->fw_chunk) : bytes_left;
-    u->request_length = get_fw_chunk_request(u->fw_bytes_received, chunk_size, u->request_buffer, sizeof(u->request_buffer));
+    u->request_length = get_fw_chunk_request(u->fw_bytes_received, chunk_size, u->download_bank, u->request_buffer, sizeof(u->request_buffer));
     if(u->request_length == 0) {
         updater_abort(u, UPDATER_ERROR_LOGIC);
         return;
@@ -271,14 +294,15 @@ static void state_save_chunk(Updater *u)
         return;
     }
 
-    bool is_chunk_saved = flash_write(FLASH_STAGING_ADDR + u->fw_bytes_received, u->fw_chunk, u->fw_chunk_length);
+    bool is_chunk_saved = flash_write(u->download_bank_addr + u->fw_bytes_received, u->fw_chunk, u->fw_chunk_length);
 
     if(is_chunk_saved) {
         u->fw_bytes_received += u->fw_chunk_length;
         if(u->fw_bytes_received < u->fw_version_info.total_size) {
             u->state = UPDATER_START_SEND_GET_FW_CHUNK;
         } else {
-            u->state = UPDATER_VERIFY_STAGING;
+            updater_printf(u, "[UPDATER]: Firmware downloaded, veryfying download bank\r\n");
+            u->state = UPDATER_VERIFY_DOWNLOAD_BANK;
         }
     } else {
         updater_printf(u, "[UPDATER]: Failed to save chunk. Aborting update.\r\n");
@@ -289,31 +313,33 @@ static void state_save_chunk(Updater *u)
     HAL_FLASH_Lock();
 }
 
-static void state_verify_staging(Updater *u)
+static void state_verify_download_bank(Updater *u)
 {
     uint32_t expected_crc = u->fw_version_info.crc32;
 
-    uint8_t *staging = (uint8_t *)FLASH_STAGING_ADDR;
-    uint32_t staging_crc = crc32_calc(staging, u->fw_version_info.total_size);
-    if(staging_crc == expected_crc) {
+    uint8_t *download_bytes = (uint8_t *)u->download_bank_addr;
+    uint32_t download_crc = crc32_calc(download_bytes, u->fw_version_info.total_size);
+    updater_printf(u, "[UPDATER]: Veryfying APP_BANK_%d crc32 at addr=%08lX, length=%d\r\n", u->download_bank, u->download_bank_addr, u->fw_version_info.total_size);
+    if(download_crc == expected_crc) {
         u->verify_retries = 0;
-        u->state = UPDATER_CPY_STAGING_TO_APP;
+        u->state = UPDATER_SWAP_DOWNLOAD_AND_APP_BANKS;
+        updater_printf(u, "[UPDATER]: APP_BANK_%d crc32 valid, swapping banks\r\n", u->download_bank);
         return;
     } 
 
     if(u->verify_retries < UPDATER_MAX_VERIFY_RETRIES && socket_is_connected(u->client)) {
-        updater_printf(u, "[UPDATER]: Expected staging crc=%08lX, actual=%08lX\r\n", expected_crc, staging_crc);
+        updater_printf(u, "[UPDATER]: Expected APP_BANK_%d crc=%08lX, actual=%08lX\r\n", u->download_bank, expected_crc, download_crc);
         u->verify_retries++;
         u->fw_bytes_received = 0;
         u->fw_chunk_length = 0;
-        u->state = UPDATER_ERASE_STAGING;
+        u->state = UPDATER_ERASE_DOWNLOAD_BANK;
     } else {
-        updater_printf(u, "[UPDATER]: Staging crc check failed. Exceeded verify retries.\r\n");
+        updater_printf(u, "[UPDATER]: APP_BANK_%d crc check failed. Exceeded verify retries.\r\n", u->download_bank);
         updater_abort(u, UPDATER_ERROR_IMAGE_CORRUPTED);
     }
 }
 
-static void state_cpy_staging_to_app(Updater *u)
+static void state_swap_download_and_app_banks(Updater *u)
 {
     if(u->fw_bytes_received != u->fw_version_info.total_size) {
         updater_printf(u, "[UPDATER]: Received != expected fw size\r\n");
@@ -323,100 +349,30 @@ static void state_cpy_staging_to_app(Updater *u)
 
     Properties props;
     if(!get_props(&props)) {
-        updater_printf(u, "[UPDATER]: Failed to get props.\r\n");
+        updater_printf(u, "[UPDATER]: Failed to get props in UPDATER_SWAP_DOWNLOAD_AND_APP_BANKS.\r\n");
         updater_abort(u, UPDATER_ERROR_FLASH);
         return;
     }
 
-    if(props.app_valid) {
-        props.app_valid = 0;
-        if(!save_props(&props)) {
-            updater_printf(u, "[UPDATER]: Failed to invalidate app.\r\n");
-            updater_abort(u, UPDATER_ERROR_FLASH);
-            return;
-        }
-    }
-
-    if(HAL_FLASH_Unlock() != HAL_OK) {
-        updater_printf(u, "[UPDATER]: Failed to unlock flash. Aborting update.\r\n");
-        updater_abort(u, UPDATER_ERROR_FLASH);
-        return;
-    }
-
-    FLASH_EraseInitTypeDef erase;
-    erase.TypeErase = FLASH_TYPEERASE_SECTORS;
-    erase.Sector = FLASH_SECTOR_4;
-    erase.NbSectors = 2; // erase 4 and 5 sectors - app sectors
-    erase.VoltageRange = FLASH_VOLTAGE_RANGE_3;
-
-    uint32_t sector_error;
-    if(HAL_FLASHEx_Erase(&erase, &sector_error) != HAL_OK) {
-        updater_printf(u, "[UPDATER]: Failed to erase app sector. Aborting update.\r\n");
-        updater_abort(u, UPDATER_ERROR_APP_SECTOR_CORRUPTED);
-        return;
-    }
-
-    uint8_t *staging_bytes = (uint8_t *)FLASH_STAGING_ADDR;
-    bool success = flash_write(FLASH_APP_ADDR, staging_bytes, u->fw_bytes_received);
-
-    if(success) {
-        updater_printf(u, "[UPDATER]: Copied staging to app.\r\n");
-        u->state = UPDATER_VERIFY_APP;
-    } else {
-        updater_printf(u, "[UPDATER]: Failed to copy stg to app. Aborting update.\r\n");
-        updater_abort(u, UPDATER_ERROR_APP_SECTOR_CORRUPTED);
-        return;
-    }
-    HAL_FLASH_Lock();
-}
-
-static void state_verify_app(Updater *u)
-{
-    uint32_t app_crc = crc32_calc((uint8_t *)FLASH_APP_ADDR, u->fw_version_info.total_size);
-    if(app_crc == u->fw_version_info.crc32) {
-        updater_printf(u, "[UPDATER]: App crc verified.\r\n");
-        u->copy_retries = 0;
-        u->state = UPDATER_UPDATE_METADATA;
-        return;
-    }
-
-    updater_printf(u, "[UPDATER]: App crc mismatch: expected=%08lX got=%08lX (attempt %d)\r\n",
-                   (unsigned long)u->fw_version_info.crc32, (unsigned long)app_crc, u->copy_retries + 1);
-
-    if(u->copy_retries < UPDATER_MAX_COPY_RETRIES) {
-        u->copy_retries++;
-        u->state = UPDATER_CPY_STAGING_TO_APP;
-    } else {
-        updater_printf(u, "[UPDATER]: App crc check failed. Exceeded verify retries.\r\n");
-        updater_abort(u, UPDATER_ERROR_APP_SECTOR_CORRUPTED);
-    }
-}
-static void state_update_metadata(Updater *u)
-{
-    Properties props;
-    if(!get_props(&props)) {
-        updater_printf(u, "[UPDATER]: Failed to get props. Aborting update.\r\n");
-        updater_abort(u, UPDATER_ERROR_FLASH);
-        return;
-    }
-
-    props.fw_version = u->fw_version_info.version;
-    props.fw_length = u->fw_version_info.total_size;
-    props.fw_crc = u->fw_version_info.crc32;
-    props.app_valid = 1;
+    BankInfo *bank = &props.banks[u->download_bank];
+    bank->state = BANK_CONFIRMED;
+    bank->version = u->fw_version_info.version;
+    bank->length = u->fw_version_info.total_size;
+    bank->crc32 = u->fw_version_info.crc32;
+    props.active_bank = u->download_bank;
+    //todo: what about u->download_bank? Should i change it?
 
     if(!save_props(&props)) {
-        updater_printf(u, "[UPDATER]: Failed to save props. Aborting update.\r\n");
+        updater_printf(u, "[UPDATER]: Failed to save props in UPDATER_SWAP_DOWNLOAD_AND_APP_BANKS.\r\n");
         updater_abort(u, UPDATER_ERROR_FLASH);
         return;
     }
-    updater_printf(u, "[UPDATER]: Saved props fw_version=%d, fw_length=%d, fw_crc=%08lX, app_valid=%d\r\n", 
-            props.fw_version, props.fw_length, props.fw_crc, props.app_valid);
 
+    updater_printf(u, "[UPDATER]: Swapping banks. Set bank[%d].state = %d, active_bank=%d\r\n", u->download_bank, props.banks[u->download_bank].state, props.active_bank);
     u->state = UPDATER_START_DISCONNECTING;
 }
 
-static void state_start_disconnecting(Updater *u)
+static void state_start_disconnecting(Updater *u)                                                                                                                                                                 
 {
     if(!socket_is_connected(u->client)) {
         u->state = (u->error == UPDATER_ERROR_NONE) ? UPDATER_FINISHED : UPDATER_ERROR; 
@@ -496,10 +452,8 @@ static void on_data_received(SocketStatus status, uint8_t *data, uint16_t length
 static bool download_complete_state(const Updater *u)
 {
     switch (u->state) {
-        case UPDATER_VERIFY_STAGING:
-        case UPDATER_CPY_STAGING_TO_APP:
-        case UPDATER_VERIFY_APP:
-        case UPDATER_UPDATE_METADATA:
+        case UPDATER_VERIFY_DOWNLOAD_BANK:
+        case UPDATER_SWAP_DOWNLOAD_AND_APP_BANKS:
             return true;
         case UPDATER_SAVE_CHUNK:
             return u->fw_bytes_received + u->fw_chunk_length == u->fw_version_info.total_size;
@@ -543,17 +497,15 @@ static UpdaterStateHandler handlers[] = {
 
     [UPDATER_VERIFY_FW_VERSION] = state_verify_fw_version,
 
-    [UPDATER_ERASE_STAGING] = state_erase_staging,
+    [UPDATER_ERASE_DOWNLOAD_BANK] = state_erase_download_bank,
 
     [UPDATER_START_SEND_GET_FW_CHUNK] = state_start_get_fw_chunk,
     [UPDATER_SENDING_GET_FW_CHUNK] = state_wait,
     [UPDATER_WAIT_FOR_FW_CHUNK] = state_wait_response,
-
     [UPDATER_SAVE_CHUNK] = state_save_chunk,
-    [UPDATER_VERIFY_STAGING] = state_verify_staging,
-    [UPDATER_CPY_STAGING_TO_APP] = state_cpy_staging_to_app,
-    [UPDATER_VERIFY_APP] = state_verify_app,
-    [UPDATER_UPDATE_METADATA] = state_update_metadata,
+
+    [UPDATER_VERIFY_DOWNLOAD_BANK] = state_verify_download_bank,
+    [UPDATER_SWAP_DOWNLOAD_AND_APP_BANKS] = state_swap_download_and_app_banks,
 
     [UPDATER_START_DISCONNECTING] = state_start_disconnecting,
     [UPDATER_DISCONNECTING] = state_wait,

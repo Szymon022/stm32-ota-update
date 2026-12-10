@@ -1,6 +1,7 @@
 #ifndef UPDATER_H
 #define UPDATER_H
 
+#include "flash.h"
 #include "socket_client.h"
 #include "update/update_request.h"
 
@@ -18,17 +19,15 @@ typedef enum {
 
     UPDATER_VERIFY_FW_VERSION,
 
-    UPDATER_ERASE_STAGING,
+    UPDATER_ERASE_DOWNLOAD_BANK,
 
     UPDATER_START_SEND_GET_FW_CHUNK,
     UPDATER_SENDING_GET_FW_CHUNK,
     UPDATER_WAIT_FOR_FW_CHUNK,
-
     UPDATER_SAVE_CHUNK,
-    UPDATER_VERIFY_STAGING,
-    UPDATER_CPY_STAGING_TO_APP,
-    UPDATER_VERIFY_APP,
-    UPDATER_UPDATE_METADATA,
+
+    UPDATER_VERIFY_DOWNLOAD_BANK,
+    UPDATER_SWAP_DOWNLOAD_AND_APP_BANKS,
 
     UPDATER_START_DISCONNECTING,
     UPDATER_DISCONNECTING,
@@ -70,6 +69,10 @@ typedef struct {
     uint8_t request_buffer[64];
     uint16_t request_length;
     uint32_t request_send_timestamp;
+
+    AppBank download_bank;
+    uint32_t download_bank_addr;
+    uint32_t download_bank_max_len;
 } Updater;
 
 bool updater_init(Updater *updater, SocketClient *client, Uart *logger);

@@ -852,7 +852,7 @@ void GIVEN_ESP_INIT_CONNECTING_WIFI_state_WHEN_espinit_tick_called_AND_task_busy
     TEST_ASSERT_EQUAL(1, esp32_tick_fake.call_count);
 }
 
-void GIVEN_ESP_INIT_WAIT_CONNECTING_WIFI_state_WHEN_callback_invoked_with_OK_THEN_transitions_to_ESP_INIT_DONE(void)
+void GIVEN_ESP_INIT_WAIT_CONNECTING_WIFI_state_WHEN_callback_invoked_with_OK_THEN_transitions_to_ESP_INIT_ENABLE_UPDATE_TIME(void)
 {
     espinit(&esp_init, &dummy_esp32, "HomeNet", "SuperSecretKey", &dummy_port, EN_PIN);
     esp_init.state = ESP_INIT_CONNECTING_WIFI;
@@ -867,7 +867,7 @@ void GIVEN_ESP_INIT_WAIT_CONNECTING_WIFI_state_WHEN_callback_invoked_with_OK_THE
 
     cb(ESP32_OK, NULL, 0, dummy_esp32.context);
 
-    TEST_ASSERT_EQUAL(ESP_INIT_DONE, esp_init.state);
+    TEST_ASSERT_EQUAL(ESP_INIT_ENABLE_UPDATE_TIME, esp_init.state);
 }
 
 void GIVEN_ESP_INIT_WAIT_CONNECTING_WIFI_state_WHEN_callback_invoked_with_error_THEN_transitions_to_ESP_INIT_ERROR(void)
@@ -965,7 +965,7 @@ int main(void)
     RUN_TEST(GIVEN_ESP_INIT_CONNECTING_WIFI_state_WHEN_espinit_tick_called_AND_task_started_THEN_formats_CWJAP_AND_transitions_to_wait);
     RUN_TEST(GIVEN_ESP_INIT_CONNECTING_WIFI_state_WHEN_espinit_tick_called_AND_task_rejected_THEN_transitions_to_ESP_INIT_ERROR);
     RUN_TEST(GIVEN_ESP_INIT_CONNECTING_WIFI_state_WHEN_espinit_tick_called_AND_task_busy_THEN_state_stays_the_same);
-    RUN_TEST(GIVEN_ESP_INIT_WAIT_CONNECTING_WIFI_state_WHEN_callback_invoked_with_OK_THEN_transitions_to_ESP_INIT_DONE);
+    RUN_TEST(GIVEN_ESP_INIT_WAIT_CONNECTING_WIFI_state_WHEN_callback_invoked_with_OK_THEN_transitions_to_ESP_INIT_ENABLE_UPDATE_TIME);
     RUN_TEST(GIVEN_ESP_INIT_WAIT_CONNECTING_WIFI_state_WHEN_callback_invoked_with_error_THEN_transitions_to_ESP_INIT_ERROR);
     RUN_TEST(GIVEN_ESP_INIT_WAIT_CONNECTING_WIFI_state_WHEN_callback_invoked_with_NULL_context_THEN_nothing_happens);
 
