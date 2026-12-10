@@ -30,8 +30,8 @@ FAKE_VALUE_FUNC(SocketTaskStatus, socket_send, SocketClient *, uint8_t *, uint16
 FAKE_VALUE_FUNC(SocketTaskStatus, socket_disconnect, SocketClient *);
 FAKE_VOID_FUNC(socket_tick, SocketClient *);
 
-FAKE_VALUE_FUNC(uint8_t, get_version_request, uint8_t *, uint16_t);
-FAKE_VALUE_FUNC(uint8_t, get_fw_chunk_request, uint32_t, uint16_t, uint8_t *, uint16_t);
+FAKE_VALUE_FUNC(uint8_t, get_version_request, uint8_t *, uint16_t, uint8_t);
+FAKE_VALUE_FUNC(uint8_t, get_fw_chunk_request, uint32_t, uint16_t, uint8_t, uint8_t *, uint16_t);
 FAKE_VALUE_FUNC(bool, parse_fw_version_info, uint8_t *, uint16_t, FwVersionInfo *);
 FAKE_VALUE_FUNC(bool, parse_fw_chunk, uint8_t *, uint16_t, uint16_t, uint8_t *, uint16_t *);
 
@@ -108,6 +108,81 @@ static void init_updater(UpdaterState state)
 {
     TEST_ASSERT_TRUE(updater_init(&updater, &client, &logger));
     updater.state = state;
+}
+
+static void set_download_bank(void)
+{
+    updater.download_bank = TEST_DL_BANK;
+    updater.download_bank_addr = flash_bank_addr(TEST_DL_BANK);
+    updater.download_bank_max_len = flash_bank_length(TEST_DL_BANK);
+}
+
+/* ---------- props mocks ---------- */
+
+static Properties mock_props;
+static bool mock_props_result;
+
+static bool get_props_mock(Properties *out)
+{
+    if(!mock_props_result) return false;
+    *out = mock_props;
+    return true;
+}
+
+static BankInfo make_bank(BankState state, uint32_t version, uint32_t length, uint32_t crc32)
+{
+    BankInfo b;
+    memset(&b, 0, sizeof(b));
+    b.state = state;
+    b.version = version;
+    b.length = length;
+    b.crc32 = crc32;
+    return b;
+}
+
+#define EMPTY_BANK() make_bank(BANK_INVALID, 0, 0, 0)
+
+static void set_props(bool ok, uint8_t active_bank, BankInfo bank0, BankInfo bank1)
+{
+    memset(&mock_props, 0, sizeof(mock_props));
+    mock_props.magic = PROPS_MAGIC;
+    mock_props.active_bank = active_bank;
+    mock_props.banks[0] = bank0;
+    mock_props.banks[1] = bank1;
+    mock_props_result = ok;
+    get_props_fake.custom_fake = get_props_mock;
+}
+
+// Device state used by most tests: running from TEST_ACTIVE_BANK (confirmed, v3), the other bank is empty.
+static void set_default_props(void)
+{
+    set_props(true, TEST_ACTIVE_BANK,
+              make_bank(BANK_CONFIRMED, 3, 1000, 0x11111111u),
+              EMPTY_BANK());
+}
+
+static Properties saved_props;
+static bool save_props_result;
+
+static bool save_props_capture(Properties *props)
+{
+    saved_props = *props;
+    return save_props_result;
+}
+
+static void set_save_props(bool ok)
+{
+    memset(&saved_props, 0xEE, sizeof(saved_props));
+    save_props_result = ok;
+    save_props_fake.custom_fake = save_props_capture;
+}
+
+static void assert_bank_equal(const BankInfo *expected, const BankInfo *actual)
+{
+    TEST_ASSERT_EQUAL(expected->state, actual->state);
+    TEST_ASSERT_EQUAL(expected->version, actual->version);
+    TEST_ASSERT_EQUAL(expected->length, actual->length);
+    TEST_ASSERT_EQUAL_HEX32(expected->crc32, actual->crc32);
 }
 
 void GIVEN_UPDATER_START_CONNECTING_state_WHEN_updater_tick_called_AND_task_started_THEN_transitions_to_CONNECTING(void)
@@ -541,6 +616,7 @@ static void notify_data(SocketStatus status, uint8_t *data, uint16_t length)
 static SendCallback start_version_send(void)
 {
     init_updater(UPDATER_START_SEND_GET_FW_VERSION);
+    set_default_props();
     get_version_request_fake.return_val = 10;
     socket_send_fake.return_val = SOCKET_TASK_STARTED;
 
@@ -564,6 +640,7 @@ static bool parse_version_ok(uint8_t *buffer, uint16_t length, FwVersionInfo *in
 void GIVEN_START_SEND_GET_FW_VERSION_state_WHEN_task_started_THEN_transitions_to_SENDING_AND_stores_timestamp(void)
 {
     init_updater(UPDATER_START_SEND_GET_FW_VERSION);
+    set_default_props();
     get_version_request_fake.return_val = 10;
     socket_send_fake.return_val = SOCKET_TASK_STARTED;
     HAL_GetTick_fake.return_val = 4242;
@@ -578,6 +655,7 @@ void GIVEN_START_SEND_GET_FW_VERSION_state_WHEN_task_started_THEN_transitions_to
     TEST_ASSERT_EQUAL(1, get_version_request_fake.call_count);
     TEST_ASSERT_EQUAL_PTR(updater.request_buffer, get_version_request_fake.arg0_val);
     TEST_ASSERT_EQUAL(sizeof(updater.request_buffer), get_version_request_fake.arg1_val);
+    TEST_ASSERT_EQUAL(TEST_DL_BANK, get_version_request_fake.arg2_val);
 
     TEST_ASSERT_EQUAL(1, socket_send_fake.call_count);
     TEST_ASSERT_EQUAL_PTR(&client, socket_send_fake.arg0_val);
@@ -591,6 +669,7 @@ void GIVEN_START_SEND_GET_FW_VERSION_state_WHEN_task_started_THEN_transitions_to
 void GIVEN_START_SEND_GET_FW_VERSION_state_WHEN_task_busy_THEN_state_stays_the_same_AND_timestamp_untouched(void)
 {
     init_updater(UPDATER_START_SEND_GET_FW_VERSION);
+    set_default_props();
     updater.request_send_timestamp = 1;
     get_version_request_fake.return_val = 10;
     socket_send_fake.return_val = SOCKET_TASK_BUSY;
@@ -614,6 +693,7 @@ void GIVEN_START_SEND_GET_FW_VERSION_state_WHEN_task_rejected_THEN_aborts_with_L
     for(uint8_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         RESET_FAKE(HAL_FLASH_Lock);
         init_updater(UPDATER_START_SEND_GET_FW_VERSION);
+        set_default_props();
         updater.request_send_timestamp = 1;
         get_version_request_fake.return_val = 10;
         socket_send_fake.return_val = SOCKET_TASK_REJECTED;
@@ -631,6 +711,7 @@ void GIVEN_START_SEND_GET_FW_VERSION_state_WHEN_task_rejected_THEN_aborts_with_L
 void GIVEN_START_SEND_GET_FW_VERSION_state_WHEN_request_length_is_0_THEN_aborts_with_LOGIC_AND_nothing_sent(void)
 {
     init_updater(UPDATER_START_SEND_GET_FW_VERSION);
+    set_default_props();
     get_version_request_fake.return_val = 0;
     socket_is_connected_fake.return_val = false;
 
@@ -640,6 +721,43 @@ void GIVEN_START_SEND_GET_FW_VERSION_state_WHEN_request_length_is_0_THEN_aborts_
     TEST_ASSERT_EQUAL(UPDATER_ERROR_LOGIC, updater.error);
     TEST_ASSERT_EQUAL(0, socket_send_fake.call_count);
     TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
+}
+
+void GIVEN_START_SEND_GET_FW_VERSION_state_WHEN_get_props_fails_THEN_aborts_with_FLASH(void)
+{
+    init_updater(UPDATER_START_SEND_GET_FW_VERSION);
+    set_props(false, 0, EMPTY_BANK(), EMPTY_BANK());
+    socket_is_connected_fake.return_val = false;
+
+    updater_tick(&updater);
+
+    TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
+    TEST_ASSERT_EQUAL(UPDATER_ERROR_FLASH, updater.error);
+    TEST_ASSERT_EQUAL(0, get_version_request_fake.call_count);
+    TEST_ASSERT_EQUAL(0, socket_send_fake.call_count);
+    TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
+}
+
+void GIVEN_START_SEND_GET_FW_VERSION_state_WHEN_props_loaded_THEN_download_bank_is_the_inactive_one(void)
+{
+    for(uint8_t active = 0; active < 2; active++) {
+        AppBank download = (AppBank)(1 - active);
+
+        RESET_FAKE(get_props);
+        RESET_FAKE(get_version_request);
+        init_updater(UPDATER_START_SEND_GET_FW_VERSION);
+        set_props(true, active, make_bank(BANK_CONFIRMED, 1, 100, 0), make_bank(BANK_CONFIRMED, 1, 100, 0));
+        get_version_request_fake.return_val = 10;
+        socket_send_fake.return_val = SOCKET_TASK_STARTED;
+
+        updater_tick(&updater);
+
+        TEST_ASSERT_EQUAL(UPDATER_SENDING_GET_FW_VERSION, updater.state);
+        TEST_ASSERT_EQUAL(download, updater.download_bank);
+        TEST_ASSERT_EQUAL_HEX32(flash_bank_addr(download), updater.download_bank_addr);
+        TEST_ASSERT_EQUAL(flash_bank_length(download), updater.download_bank_max_len);
+        TEST_ASSERT_EQUAL(download, get_version_request_fake.arg2_val);
+    }
 }
 
 void GIVEN_SENDING_GET_FW_VERSION_state_WHEN_send_callback_OK_THEN_transitions_to_WAIT_FOR_FW_VERSION_RESPONSE(void)
@@ -933,79 +1051,12 @@ void GIVEN_waiting_for_response_WHEN_tick_counter_wraps_around_THEN_timeout_comp
     TEST_ASSERT_EQUAL(UPDATER_ERROR_RESPONSE_TIMEOUT, updater.error);
 }
 
-/* ---------- props mocks ---------- */
-
-static Properties mock_props;
-static bool mock_props_result;
-
-static bool get_props_mock(Properties *out)
-{
-    if(!mock_props_result) return false;
-    *out = mock_props;
-    return true;
-}
-
-static BankInfo make_bank(BankState state, uint32_t version, uint32_t length, uint32_t crc32)
-{
-    BankInfo b;
-    memset(&b, 0, sizeof(b));
-    b.state = state;
-    b.version = version;
-    b.length = length;
-    b.crc32 = crc32;
-    return b;
-}
-
-#define EMPTY_BANK() make_bank(BANK_INVALID, 0, 0, 0)
-
-static void set_props(bool ok, uint8_t active_bank, BankInfo bank0, BankInfo bank1)
-{
-    memset(&mock_props, 0, sizeof(mock_props));
-    mock_props.magic = PROPS_MAGIC;
-    mock_props.active_bank = active_bank;
-    mock_props.banks[0] = bank0;
-    mock_props.banks[1] = bank1;
-    mock_props_result = ok;
-    get_props_fake.custom_fake = get_props_mock;
-}
-
-// Device state used by most tests: running from TEST_ACTIVE_BANK (confirmed, v3), the other bank is empty.
-static void set_default_props(void)
-{
-    set_props(true, TEST_ACTIVE_BANK,
-              make_bank(BANK_CONFIRMED, 3, 1000, 0x11111111u),
-              EMPTY_BANK());
-}
-
-static Properties saved_props;
-static bool save_props_result;
-
-static bool save_props_capture(Properties *props)
-{
-    saved_props = *props;
-    return save_props_result;
-}
-
-static void set_save_props(bool ok)
-{
-    memset(&saved_props, 0xEE, sizeof(saved_props));
-    save_props_result = ok;
-    save_props_fake.custom_fake = save_props_capture;
-}
-
-static void assert_bank_equal(const BankInfo *expected, const BankInfo *actual)
-{
-    TEST_ASSERT_EQUAL(expected->state, actual->state);
-    TEST_ASSERT_EQUAL(expected->version, actual->version);
-    TEST_ASSERT_EQUAL(expected->length, actual->length);
-    TEST_ASSERT_EQUAL_HEX32(expected->crc32, actual->crc32);
-}
-
 /* ---------- VERIFY_FW_VERSION ---------- */
 
 static void init_verify_state(uint32_t total_size, uint32_t server_version)
 {
     init_updater(UPDATER_VERIFY_FW_VERSION);
+    set_download_bank();
     updater.fw_version_info.total_size = total_size;
     updater.fw_version_info.version = server_version;
 }
@@ -1032,14 +1083,16 @@ void GIVEN_VERIFY_FW_VERSION_state_WHEN_total_size_exceeds_download_bank_THEN_ab
         RESET_FAKE(HAL_FLASH_Lock);
         RESET_FAKE(get_props);
         init_verify_state(flash_bank_length(download) + 1, 5);
-        set_props(true, active, make_bank(BANK_CONFIRMED, 1, 100, 0), make_bank(BANK_CONFIRMED, 1, 100, 0));
+        updater.download_bank = download;
+        updater.download_bank_addr = flash_bank_addr(download);
+        updater.download_bank_max_len = flash_bank_length(download);
         socket_is_connected_fake.return_val = false;
 
         updater_tick(&updater);
 
         TEST_ASSERT_EQUAL(UPDATER_ERROR, updater.state);
         TEST_ASSERT_EQUAL(UPDATER_ERROR_IMAGE_TOO_LARGE, updater.error);
-        TEST_ASSERT_EQUAL(1, get_props_fake.call_count); // bank size depends on the props (active bank)
+        TEST_ASSERT_EQUAL(0, get_props_fake.call_count); // size is checked against download_bank_max_len before props are read
         TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
         TEST_ASSERT_EQUAL(0, flash_erase_app_bank_fake.call_count);
     }
@@ -1089,24 +1142,6 @@ void GIVEN_VERIFY_FW_VERSION_state_WHEN_get_props_fails_THEN_aborts_with_FLASH(v
     TEST_ASSERT_EQUAL(UPDATER_ERROR_FLASH, updater.error);
     TEST_ASSERT_EQUAL(1, get_props_fake.call_count);
     TEST_ASSERT_EQUAL(1, HAL_FLASH_Lock_fake.call_count);
-}
-
-void GIVEN_VERIFY_FW_VERSION_state_WHEN_update_needed_THEN_download_bank_is_the_inactive_one(void)
-{
-    for(uint8_t active = 0; active < 2; active++) {
-        AppBank download = (AppBank)(1 - active);
-
-        RESET_FAKE(get_props);
-        init_verify_state(2048, 5);
-        set_props(true, active, make_bank(BANK_CONFIRMED, 1, 100, 0), make_bank(BANK_CONFIRMED, 1, 100, 0));
-
-        updater_tick(&updater);
-
-        TEST_ASSERT_EQUAL(UPDATER_ERASE_DOWNLOAD_BANK, updater.state);
-        TEST_ASSERT_EQUAL(download, updater.download_bank);
-        TEST_ASSERT_EQUAL_HEX32(flash_bank_addr(download), updater.download_bank_addr);
-        TEST_ASSERT_EQUAL(flash_bank_length(download), updater.download_bank_max_len);
-    }
 }
 
 void GIVEN_VERIFY_FW_VERSION_state_WHEN_update_needed_THEN_transitions_to_ERASE_DOWNLOAD_BANK(void)
@@ -1383,13 +1418,6 @@ static void set_chunk_response(bool ok, uint16_t chunk_len)
     parse_fw_chunk_fake.custom_fake = parse_chunk_mock;
 }
 
-static void set_download_bank(void)
-{
-    updater.download_bank = TEST_DL_BANK;
-    updater.download_bank_addr = flash_bank_addr(TEST_DL_BANK);
-    updater.download_bank_max_len = flash_bank_length(TEST_DL_BANK);
-}
-
 static void init_chunk_request_state(uint32_t total_size, uint32_t bytes_received)
 {
     init_updater(UPDATER_START_SEND_GET_FW_CHUNK);
@@ -1447,8 +1475,9 @@ void GIVEN_START_SEND_GET_FW_CHUNK_state_WHEN_task_started_THEN_transitions_to_S
     TEST_ASSERT_EQUAL(1, get_fw_chunk_request_fake.call_count);
     TEST_ASSERT_EQUAL(1024, get_fw_chunk_request_fake.arg0_val); // offset
     TEST_ASSERT_EQUAL(1024, get_fw_chunk_request_fake.arg1_val); // length
-    TEST_ASSERT_EQUAL_PTR(updater.request_buffer, get_fw_chunk_request_fake.arg2_val);
-    TEST_ASSERT_EQUAL(sizeof(updater.request_buffer), get_fw_chunk_request_fake.arg3_val);
+    TEST_ASSERT_EQUAL(TEST_DL_BANK, get_fw_chunk_request_fake.arg2_val); // app_bank
+    TEST_ASSERT_EQUAL_PTR(updater.request_buffer, get_fw_chunk_request_fake.arg3_val);
+    TEST_ASSERT_EQUAL(sizeof(updater.request_buffer), get_fw_chunk_request_fake.arg4_val);
 
     TEST_ASSERT_EQUAL(1, socket_send_fake.call_count);
     TEST_ASSERT_EQUAL_PTR(&client, socket_send_fake.arg0_val);
@@ -1457,6 +1486,22 @@ void GIVEN_START_SEND_GET_FW_CHUNK_state_WHEN_task_started_THEN_transitions_to_S
     TEST_ASSERT_NOT_NULL(socket_send_fake.arg3_val);
 
     TEST_ASSERT_EQUAL(1, socket_tick_fake.call_count);
+}
+
+void GIVEN_START_SEND_GET_FW_CHUNK_state_WHEN_ticked_THEN_passes_download_bank_to_request(void)
+{
+    AppBank banks[] = { APP_BANK_0, APP_BANK_1 };
+
+    for(uint8_t i = 0; i < sizeof(banks) / sizeof(banks[0]); i++) {
+        RESET_FAKE(get_fw_chunk_request);
+        init_chunk_request_state(4096, 0);
+        updater.download_bank = banks[i];
+
+        updater_tick(&updater);
+
+        TEST_ASSERT_EQUAL(1, get_fw_chunk_request_fake.call_count);
+        TEST_ASSERT_EQUAL(banks[i], get_fw_chunk_request_fake.arg2_val);
+    }
 }
 
 void GIVEN_START_SEND_GET_FW_CHUNK_state_WHEN_ticked_THEN_requested_chunk_size_is_clamped_to_remaining_bytes(void)
@@ -2588,6 +2633,8 @@ int main(void)
     RUN_TEST(GIVEN_START_SEND_GET_FW_VERSION_state_WHEN_task_busy_THEN_state_stays_the_same_AND_timestamp_untouched);
     RUN_TEST(GIVEN_START_SEND_GET_FW_VERSION_state_WHEN_task_rejected_THEN_aborts_with_LOGIC);
     RUN_TEST(GIVEN_START_SEND_GET_FW_VERSION_state_WHEN_request_length_is_0_THEN_aborts_with_LOGIC_AND_nothing_sent);
+    RUN_TEST(GIVEN_START_SEND_GET_FW_VERSION_state_WHEN_get_props_fails_THEN_aborts_with_FLASH);
+    RUN_TEST(GIVEN_START_SEND_GET_FW_VERSION_state_WHEN_props_loaded_THEN_download_bank_is_the_inactive_one);
 
     printf("Send callback\n");
     RUN_TEST(GIVEN_SENDING_GET_FW_VERSION_state_WHEN_send_callback_OK_THEN_transitions_to_WAIT_FOR_FW_VERSION_RESPONSE);
@@ -2624,7 +2671,6 @@ int main(void)
 
     printf("Props and update decision\n");
     RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_get_props_fails_THEN_aborts_with_FLASH);
-    RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_update_needed_THEN_download_bank_is_the_inactive_one);
     RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_update_needed_THEN_transitions_to_ERASE_DOWNLOAD_BANK);
     RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_only_the_inactive_bank_is_confirmed_THEN_its_version_is_ignored);
     RUN_TEST(GIVEN_VERIFY_FW_VERSION_state_WHEN_update_not_needed_THEN_transitions_to_START_DISCONNECTING_without_error);
@@ -2648,6 +2694,7 @@ int main(void)
     printf("[GET_FW_CHUNK]-----------------------------------------\n");
     printf("Sending request\n");
     RUN_TEST(GIVEN_START_SEND_GET_FW_CHUNK_state_WHEN_task_started_THEN_transitions_to_SENDING_AND_stores_timestamp);
+    RUN_TEST(GIVEN_START_SEND_GET_FW_CHUNK_state_WHEN_ticked_THEN_passes_download_bank_to_request);
     RUN_TEST(GIVEN_START_SEND_GET_FW_CHUNK_state_WHEN_ticked_THEN_requested_chunk_size_is_clamped_to_remaining_bytes);
     RUN_TEST(GIVEN_START_SEND_GET_FW_CHUNK_state_WHEN_task_busy_THEN_state_stays_the_same_AND_timestamp_untouched);
     RUN_TEST(GIVEN_START_SEND_GET_FW_CHUNK_state_WHEN_task_rejected_THEN_aborts_with_LOGIC);
